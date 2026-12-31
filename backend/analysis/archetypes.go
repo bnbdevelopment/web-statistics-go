@@ -79,15 +79,15 @@ func GetSessionFeatures(site string, from, to time.Time) ([]SessionFeature, erro
 	            MAX(timestamp) as end_time,
 	            COUNT(*) as page_count,
 	            COUNT(DISTINCT page) as unique_page_count,
-	            STRING_AGG(COALESCE(page, '/'), '||' ORDER BY timestamp) as pages
+	            STRING_AGG(COALESCE(page, '/'), '||' ORDER BY timestamp,id) as pages
 	        `).
-		Where("timestamp BETWEEN ? AND ?", from, to)
+		Where("timestamp >= ? AND timestamp < ?", from, to)
 
 	if site != "" {
 		dbQuery = dbQuery.Where("site = ?", site)
 	}
 
-	err := dbQuery.Group("session_id").Find(&rawData).Error
+	err := dbQuery.Group("site, session_id").Find(&rawData).Error
 	if err != nil {
 		return nil, fmt.Errorf("failed to query session data: %w", err)
 	}
@@ -150,8 +150,12 @@ func GetArchetypes(site string, from, to time.Time) ([]structs.Archetype, error)
 		return nil, err
 	}
 
+	return archetypesFromSessions(sessionFeatures), nil
+}
+
+func archetypesFromSessions(sessionFeatures []SessionFeature) []structs.Archetype {
 	if len(sessionFeatures) == 0 {
-		return []structs.Archetype{}, nil
+		return []structs.Archetype{}
 	}
 
 	archetypeCounts := make(map[string]int)
@@ -206,5 +210,5 @@ func GetArchetypes(site string, from, to time.Time) ([]structs.Archetype, error)
 		return response[i].Percentage > response[j].Percentage
 	})
 
-	return response, nil
+	return response
 }

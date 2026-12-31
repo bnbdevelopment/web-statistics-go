@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"log"
 	"net/http"
 	"os"
@@ -70,54 +71,32 @@ func userTraffic(c *gin.Context) {
 }
 
 func getLocations(c *gin.Context) {
-	from := c.Query("from")
-	to := c.Query("to")
-	site := getSiteParam(c)
-	var fromTime, toTime time.Time
-	var err error
-	layout := "2006-01-02"
-	if !(from == "" || to == "") {
-		fromTime, err = time.Parse(layout, from)
-		if err != nil {
-			c.AbortWithStatus(http.StatusBadRequest)
-			return
-		}
-		toTime, err = time.Parse(layout, to)
-		if err != nil {
-			c.AbortWithStatus(http.StatusBadRequest)
-			return
-		}
-	} else {
-		fromTime = time.Now().Add(-24 * time.Hour)
-		toTime = time.Now()
+	start, end, err := parseDateRange(c.Query("from"), c.Query("to"), 1)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid date range"})
+		return
 	}
-	locations := statistics.GetLocations(fromTime, toTime, site)
+	site := getSiteParam(c)
+	locations, err := statistics.GetLocations(start, end, site)
+	if err != nil {
+		c.AbortWithStatus(http.StatusInternalServerError)
+		return
+	}
 	c.JSON(http.StatusOK, gin.H{"locations": locations})
 }
 
 func traffic(c *gin.Context) {
-	from := c.Query("from")
-	to := c.Query("to")
-	site := getSiteParam(c)
-	var fromTime, toTime time.Time
-	var err error
-	layout := "2006-01-02"
-	if !(from == "" || to == "") {
-		fromTime, err = time.Parse(layout, from)
-		if err != nil {
-			c.AbortWithStatus(http.StatusBadRequest)
-			return
-		}
-		toTime, err = time.Parse(layout, to)
-		if err != nil {
-			c.AbortWithStatus(http.StatusBadRequest)
-			return
-		}
-	} else {
-		fromTime = time.Now().Add(-24 * time.Hour)
-		toTime = time.Now()
+	start, end, err := parseDateRange(c.Query("from"), c.Query("to"), 1)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid date range"})
+		return
 	}
-	numberOfUsers := statistics.GetUsers(fromTime, toTime, site)
+	site := getSiteParam(c)
+	numberOfUsers, err := (statistics.Window{Site: site, From: start, To: end}).Sessions(c.Request.Context(), database.Session)
+	if err != nil {
+		c.AbortWithStatus(http.StatusInternalServerError)
+		return
+	}
 	c.JSON(http.StatusOK, gin.H{"traffic": numberOfUsers})
 }
 
@@ -149,134 +128,54 @@ func CORSMiddleware() gin.HandlerFunc {
 }
 
 func GetTimeOnTheSite(c *gin.Context) {
-	startStr := c.Query("from")
-	endStr := c.Query("to")
-	site := getSiteParam(c)
-	layout := "2006-01-02"
-
-	end := time.Now()
-	if endStr != "" {
-		t, err := time.Parse(layout, endStr)
-		if err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid end date format"})
-			return
-		}
-		end = t
-	}
-
-	start := end.Add(-24 * time.Hour)
-	if startStr != "" {
-		t, err := time.Parse(layout, startStr)
-		if err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid start date format"})
-			return
-		}
-		start = t
-	}
-
-	result := statistics.TimeOnSite(site, start, end)
-
-	response := structs.AvgTimeResponse{AvgTimeSpent: result}
-
-	c.JSON(http.StatusOK, response)
+	statistics.GetTimeOnTheSite(c)
 }
 
 func getCohortData(c *gin.Context) {
-	startStr := c.Query("from")
-	endStr := c.Query("to")
-	site := getSiteParam(c)
-	weeksStr := c.DefaultQuery("weeks", "12") // Default to 12 weeks
-	layout := "2006-01-02"
-
-	weeks, err := strconv.Atoi(weeksStr)
-	if err != nil {
+	weeks, err := strconv.Atoi(c.DefaultQuery("weeks", "12"))
+	if err != nil || weeks <= 0 {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid weeks format"})
 		return
 	}
-
-	end := time.Now()
-	if endStr != "" {
-		t, err := time.Parse(layout, endStr)
-		if err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid end date format"})
-			return
-		}
-		end = t
+	start, end, err := parseDateRange(c.Query("from"), c.Query("to"), 7*weeks)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid date range"})
+		return
 	}
-
-	start := end.AddDate(0, 0, -7*weeks) // Default start date based on number of weeks
-	if startStr != "" {
-		t, err := time.Parse(layout, startStr)
-		if err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid start date format"})
-			return
-		}
-		start = t
+	site := getSiteParam(c)
+	cohortData, err := statistics.GetCohortData(start, end, site, weeks)
+	if err != nil {
+		c.AbortWithStatus(http.StatusInternalServerError)
+		return
 	}
-
-	cohortData := statistics.GetCohortData(start, end, site, weeks)
 
 	c.JSON(http.StatusOK, cohortData)
 }
 
 func getAverageJourney(c *gin.Context) {
-	startStr := c.Query("from")
-	endStr := c.Query("to")
+	start, end, err := parseDateRange(c.Query("from"), c.Query("to"), 1)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid date range"})
+		return
+	}
 	site := getSiteParam(c)
 	startPage := c.Query("start_page")
 	endPage := c.Query("end_page")
-	layout := "2006-01-02"
-
-	end := time.Now()
-	if endStr != "" {
-		t, err := time.Parse(layout, endStr)
-		if err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid end date format"})
-			return
-		}
-		end = t
+	sankeyData, err := statistics.GetAverageJourney(start, end, site, startPage, endPage)
+	if err != nil {
+		c.AbortWithStatus(http.StatusInternalServerError)
+		return
 	}
-
-	start := end.Add(-24 * time.Hour) // Default to last 24 hours
-	if startStr != "" {
-		t, err := time.Parse(layout, startStr)
-		if err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid start date format"})
-			return
-		}
-		start = t
-	}
-
-	sankeyData := statistics.GetAverageJourney(start, end, site, startPage, endPage)
 	c.JSON(http.StatusOK, sankeyData)
 }
 
 func getUniquePages(c *gin.Context) {
-	startStr := c.Query("from")
-	endStr := c.Query("to")
+	start, end, err := parseDateRange(c.Query("from"), c.Query("to"), 1)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid date range"})
+		return
+	}
 	site := getSiteParam(c)
-	layout := "2006-01-02"
-
-	end := time.Now()
-	if endStr != "" {
-		t, err := time.Parse(layout, endStr)
-		if err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid end date format"})
-			return
-		}
-		end = t
-	}
-
-	start := end.Add(-24 * time.Hour) // Default to last 24 hours
-	if startStr != "" {
-		t, err := time.Parse(layout, startStr)
-		if err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid start date format"})
-			return
-		}
-		start = t
-	}
-
 	pages, err := statistics.GetAllUniquePages(site, start, end)
 	if err != nil {
 		log.Println("Error getting unique pages:", err)
@@ -287,32 +186,17 @@ func getUniquePages(c *gin.Context) {
 }
 
 func getBounceRate(c *gin.Context) {
-	startStr := c.Query("from")
-	endStr := c.Query("to")
+	start, end, err := parseDateRange(c.Query("from"), c.Query("to"), 1)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid date range"})
+		return
+	}
 	site := getSiteParam(c)
-	layout := "2006-01-02"
-
-	end := time.Now()
-	if endStr != "" {
-		t, err := time.Parse(layout, endStr)
-		if err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid end date format"})
-			return
-		}
-		end = t
+	bounceRate, err := (statistics.Window{Site: site, From: start, To: end}).BounceRate(c.Request.Context())
+	if err != nil {
+		c.AbortWithStatus(http.StatusInternalServerError)
+		return
 	}
-
-	start := end.Add(-24 * time.Hour)
-	if startStr != "" {
-		t, err := time.Parse(layout, startStr)
-		if err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid start date format"})
-			return
-		}
-		start = t
-	}
-
-	bounceRate := statistics.GetBounceRate(start, end, site)
 
 	response := structs.BounceRateResponse{BounceRate: bounceRate}
 
@@ -320,31 +204,12 @@ func getBounceRate(c *gin.Context) {
 }
 
 func getTrafficByDayOfWeek(c *gin.Context) {
-	startStr := c.Query("from")
-	endStr := c.Query("to")
+	start, end, err := parseDateRange(c.Query("from"), c.Query("to"), 7)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid date range"})
+		return
+	}
 	site := getSiteParam(c)
-	layout := "2006-01-02"
-
-	end := time.Now()
-	if endStr != "" {
-		t, err := time.Parse(layout, endStr)
-		if err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid end date format"})
-			return
-		}
-		end = t
-	}
-
-	start := end.AddDate(0, 0, -7) // Default to last 7 days
-	if startStr != "" {
-		t, err := time.Parse(layout, startStr)
-		if err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid start date format"})
-			return
-		}
-		start = t
-	}
-
 	traffic, err := statistics.GetTrafficByDayOfWeek(site, start, end)
 	if err != nil {
 		log.Println("Error getting traffic by day of week:", err)
@@ -355,31 +220,12 @@ func getTrafficByDayOfWeek(c *gin.Context) {
 }
 
 func getTrafficByHourOfDay(c *gin.Context) {
-	startStr := c.Query("from")
-	endStr := c.Query("to")
+	start, end, err := parseDateRange(c.Query("from"), c.Query("to"), 1)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid date range"})
+		return
+	}
 	site := getSiteParam(c)
-	layout := "2006-01-02"
-
-	end := time.Now()
-	if endStr != "" {
-		t, err := time.Parse(layout, endStr)
-		if err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid end date format"})
-			return
-		}
-		end = t
-	}
-
-	start := end.Add(-24 * time.Hour) // Default to last 24 hours
-	if startStr != "" {
-		t, err := time.Parse(layout, startStr)
-		if err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid start date format"})
-			return
-		}
-		start = t
-	}
-
 	traffic, err := statistics.GetTrafficByHourOfDay(site, start, end)
 	if err != nil {
 		log.Println("Error getting traffic by hour of day:", err)
@@ -390,31 +236,15 @@ func getTrafficByHourOfDay(c *gin.Context) {
 }
 
 func getArchetypes(c *gin.Context) {
-	startStr := c.Query("from")
-	endStr := c.Query("to")
+	start, end, err := parseDateRange(c.Query("from"), c.Query("to"), 1)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid date range"})
+		return
+	}
 	site := getSiteParam(c)
-	layout := "2006-01-02"
-
-	end := time.Now()
-	if endStr != "" {
-		t, err := time.Parse(layout, endStr)
-		if err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid end date format"})
-			return
-		}
-		end = t
+	if c.Query("from") == "" {
+		start = end.AddDate(0, -1, 0)
 	}
-
-	start := end.AddDate(0, -1, 0) // Default to last month
-	if startStr != "" {
-		t, err := time.Parse(layout, startStr)
-		if err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid start date format"})
-			return
-		}
-		start = t
-	}
-
 	archetypes, err := analysis.GetArchetypes(site, start, end)
 	if err != nil {
 		log.Println("Error getting archetypes:", err)
@@ -436,7 +266,11 @@ func Server() {
 		port = "3001"
 	}
 
-	registerRoutes(router, prefix)
+	if handler := registerRoutes(router, prefix); handler != nil {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		go handler.RunWeekly(ctx)
+	}
 
 	log.Println("prefix", prefix)
 	log.Print("Starting server on port " + port)
@@ -447,8 +281,9 @@ func Server() {
 	}
 }
 
-func registerRoutes(router *gin.Engine, prefix string) {
-	if handler, err := mcpserver.FromEnv(database.Session); err != nil {
+func registerRoutes(router *gin.Engine, prefix string) *mcpserver.Handler {
+	handler, err := mcpserver.FromEnv(database.Session)
+	if err != nil {
 		log.Printf("MCP disabled: %v", err)
 	} else if handler != nil {
 		router.Any("/mcp", gin.WrapH(handler))
@@ -503,7 +338,8 @@ func registerRoutes(router *gin.Engine, prefix string) {
 	router.GET(prefix+"/statistics/archetypes", getArchetypes)
 	router.POST(prefix+"/statistics/archetypes", getArchetypes)
 
-	// Analytics & Insights (registered now to fix 404s)
+	// Analytics & Insights
+	router.GET(prefix+"/statistics/insights", getInsights)
 	router.GET(prefix+"/statistics/funnel", getFunnelStats)
 	router.POST(prefix+"/statistics/funnel", getFunnelStats)
 
@@ -528,4 +364,5 @@ func registerRoutes(router *gin.Engine, prefix string) {
 		c.JSON(http.StatusOK, gin.H{"status": "healthy"})
 	})
 
+	return handler
 }

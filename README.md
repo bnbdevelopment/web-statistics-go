@@ -1,6 +1,6 @@
 # Web Statisztikák Go
 
-Ez a projekt egy webstatisztikai alkalmazás, amely a Go nyelven íródott backendből és egy Next.js frontendből áll. Lehetővé teszi a webhely forgalmának nyomon követését, beleértve az egyedi látogatókat, a munkameneteket, a földrajzi helyzetet és egyebeket.
+A Go backend és a Next.js felület a webhelyek forgalmát kérések és egyedi munkamenetek alapján összesíti. Egy emberhez több munkamenet is tartozhat.
 
 ## Kubernetes és kiadások
 
@@ -64,6 +64,21 @@ A projektet Docker és Docker Compose segítségével lehet a legegyszerűbben f
     -   A frontend a `http://localhost:3000` címen érhető el.
     -   A backend a `http://localhost:3001` címen érhető el.
 
+## Forgalmi elemzés
+
+Dátumválasztás nélkül a fő grafikon az utolsó 24 órát hasonlítja az azt megelőző 24 órához. A dátumválasztó mindkét napot teljes egészében beszámítja budapesti idő szerint. A szaggatott vonalak és az elköteleződési riasztások az előző, ugyanannyi naptári napot tartalmazó időszakot használják. A grafikon az azonos sorszámú szakaszokat illeszti egymásra.
+
+A **Forgalmi elemzés** a meglévő eseményekből készül. A `GET /api/v1/statistics/insights?site=example.hu&from=2026-03-23&to=2026-03-29` ugyanazokat az összesítéseket adja vissza. A végpont legfeljebb 366 napot fogad. A dátumok mellett RFC 3339 időpontokat is megadhatsz, ilyenkor a `to` időpont már a következő időszakhoz tartozik.
+
+- **Eltérések.** A lezárt órák kérésszámát az előző négy hét azonos hétköznapján, azonos helyi órában mért értékek mediánjához viszonyítjuk. Legalább három korábbi héten kell lennie kérésnek az adott órában. A küszöb az 5 kérés, a medián négyzetgyökének háromszorosa és a skálázott medián abszolút eltérés háromszorosa közül a legnagyobb. A `comparedHours` az értékelhető órák számát mutatja. Legfeljebb 24 eltérést listázunk.
+- **Hőtérkép.** A hétfőtől vasárnapig tartó sorokban a kérések száma látható óránként. Az őszi óraátállításkor mindkét ismétlődő óra ugyanabba a cellába kerül.
+- **Oldalak.** A lista a munkamenetszám 100 legnagyobb abszolút változását mutatja. A kilépési arány az oldalt érintő munkamenetek közül az itt végződők aránya. A különálló Kilépési oldalak táblázat az összes kilépésből való részesedést mutatja.
+- **Útvonalak.** A 100 leggyakoribb lépés között szűrhetsz kilépésre, azonos oldal ismétlésére és azonnali visszalépésre (A → B → A). A kilépés a munkamenet időszakon belüli utolsó megfigyelt oldala. Nyitott munkamenetnél ez még változhat. Az ismétlés önmagában nem bizonyít elakadást.
+
+A TimescaleDB-migráció a `web_metrics` hypertable mellé létrehozza a `web_metrics_hourly` folyamatos összesítést. Az órát, a webhelyet és a kérések számát tárolja. A hőtérkép és az eltérések ebből olvassák a teljes órákat, a tört órákat az eredeti eseményekből számolják. Az ütemezett frissítés 15 percenként fut az egy óránál régebben lezárt órákra. Az új forgalmat a valós idejű nézet tartalmazza. A már összesített órákba utólag betöltött események a következő sikeres frissítés után jelennek meg.
+
+Hagyományos PostgreSQL-tábla, hiányzó jogosultság vagy nem használható valós idejű nézet esetén a lekérdezés az eredeti eseményekből számol. A migráció a korábbi normál táblákat változatlanul hagyja. Az egyedi munkamenetek számát minden esetben az eseményekből számoljuk, webhelyenként elkülönítve.
+
 ## Hitelesítési Proxy
 
 Ajánlott egy hitelesítési proxyt (pl. Nginx, Traefik, Caddy) elé helyezni az alkalmazásnak, különösen éles környezetben. Ez a következő előnyökkel jár:
@@ -88,8 +103,12 @@ A kliensben válaszd a Streamable HTTP protokollt, Compose esetén a `http://127
 | `traffic_series` | Idősor, alapból 24 egyenlő szakasszal (`intervals` 1–100) |
 | `top_pages` | Útvonalanként az egyedi munkamenetek száma (`limit` 1–50, alapból 10) |
 | `active_sessions` | Az elmúlt öt percben aktív munkamenetek |
+| `traffic_insights` | Óránkénti eltérések, hőtérkép, oldalteljesítmény és útvonalak |
+| `weekly_summary` | Az utolsó lezárt hét és az azt megelőző hét összehasonlítása, a legfontosabb változások és lehetséges magyarázatok |
 
-A lista kivételével minden művelethez kötelező a `site` pontos értéke. Az időszakos lekérdezések alapból az utolsó 24 órát használják. A `from` és `to` paramétert együtt add meg RFC 3339 formátumban, legfeljebb 90 napra. A kezdőpont beleszámít, a végpont kimarad. Például egy teljes januári hét összevetéséhez hívd a `compare_periods` eszközt a következő bemenettel.
+Bekapcsolt MCP esetén a backend induláskor és hétfőnként 00:05-kor, budapesti idő szerint elkészíti az engedélyezett webhelyek hétfőtől vasárnapig tartó jelentését. Minden példány a saját memóriájában tartja a legutóbbi jelentést. Ha még nincs kész, a `weekly_summary` kéréskor kiszámolja. A jelentést a kliens kérheti le, a szerver nem küldi el külső szolgáltatásnak. A `possibleExplanations` mező feltételezéseket tartalmaz. A mért adatokból a változások oka nem állapítható meg biztosan.
+
+A heti jelentéshez elegendő a `{"site":"example.hu"}` bemenet. A lista kivételével minden művelethez kötelező a `site` pontos értéke. Az időszakos lekérdezések alapból az utolsó 24 órát használják. A `from` és `to` paramétert együtt add meg RFC 3339 formátumban, legfeljebb 90 napra. A kezdőpont beleszámít, a végpont kimarad. Például egy teljes januári hét összevetéséhez hívd a `compare_periods` eszközt a következő bemenettel.
 
 ```json
 {"site":"example.hu","from":"2026-01-12T00:00:00+01:00","to":"2026-01-19T00:00:00+01:00"}
@@ -97,7 +116,7 @@ A lista kivételével minden művelethez kötelező a `site` pontos értéke. Az
 
 A munkamenetek száma nem azonos a személyek számával. A rangsor az URL paraméterei és töredéke nélkül készül, de maga az útvonal tartalmazhat érzékeny adatot. Csak megfelelő webhelyeket engedélyezz. A szerver nem ad vissza IP-címmezőt, munkamenet-azonosítót vagy egyedi eseménysort.
 
-A PostgreSQL-integrációs tesztekhez állítsd a `TEST_DATABASE_URL` értékét egy tesztadatbázis kapcsolati címére, majd futtasd a `go test ./...` parancsot a backend könyvtárában. A tesztek ideiglenes táblával dolgoznak. Kapcsolati cím nélkül az adatbázist igénylő tesztek kimaradnak.
+A PostgreSQL-integrációs tesztekhez állítsd a `TEST_DATABASE_URL` értékét egy tesztadatbázis kapcsolati címére, majd futtasd a `go test ./...` parancsot a backend könyvtárában. A tesztek ideiglenes táblákat és elkülönített tesztsémákat használnak. Kapcsolati cím nélkül az adatbázist igénylő tesztek kimaradnak.
 
 ## API Végpontok
 
@@ -109,7 +128,7 @@ Rögzít egy felhasználói látogatást.
 
 **Query paraméterek:**
 
--   `sessionId` (opcionális): A felhasználó egyedi azonosítója. Ha nem adjuk meg, a rendszer generál egy újat, és visszaküldi a válaszban.
+-   `sessionId` (opcionális): A munkamenet egyedi azonosítója. Ha nem adjuk meg, a rendszer generál egy újat, és visszaküldi a válaszban.
 -   `page`: A meglátogatott oldal URL-címe.
 -   `site`: A meglátogatott webhely domainje.
 
@@ -125,7 +144,7 @@ A válasz a `sessionId`-t tartalmazza.
 
 ### `POST /traffic`
 
-Visszaadja az egyedi látogatók számát a megadott időintervallumban.
+Visszaadja az egyedi munkamenetek számát a megadott időintervallumban.
 
 **Query paraméterek:**
 
@@ -143,7 +162,7 @@ Visszaadja az egyedi látogatók számát a megadott időintervallumban.
 
 ### `POST /sites`
 
-Visszaadja a különböző oldalak egyedi látogatóinak számát.
+Visszaadja oldalanként az egyedi munkamenetek számát.
 
 **Query paraméterek:**
 
@@ -157,11 +176,11 @@ Visszaadja a különböző oldalak egyedi látogatóinak számát.
 [
     {
         "page": "/",
-        "users": 100
+        "count": 100
     },
     {
         "page": "/about",
-        "users": 50
+        "count": 50
     }
 ]
 ```
@@ -192,7 +211,7 @@ Visszaadja a forgalmi statisztikákat a megadott időintervallumban, `intervals`
 
 ### `POST /active`
 
-Visszaadja az aktív felhasználók számát valós időben.
+Visszaadja az utolsó öt percben aktív munkamenetek számát.
 
 **Válasz:**
 
@@ -204,7 +223,7 @@ Visszaadja az aktív felhasználók számát valós időben.
 
 ### `POST /time`
 
-Visszaadja a felhasználók által az oldalon átlagosan eltöltött időt.
+Visszaadja a munkamenetek átlagos aktív idejét percben.
 
 **Query paraméterek:**
 
@@ -237,7 +256,7 @@ Visszaadja az összes nyomon követett webhely listáját.
 
 ### `POST /get-locations`
 
-Visszaadja a felhasználók földrajzi helyzetét.
+Visszaadja a munkamenetek földrajzi eloszlását.
 
 **Query paraméterek:**
 

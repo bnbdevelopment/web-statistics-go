@@ -8,20 +8,17 @@ import (
 	"gorm.io/gorm"
 )
 
-// Window uses [From, To). Legacy REST queries that include To opt in explicitly.
+// Window uses [From, To).
 type Window struct {
 	Site string    `json:"site"`
 	From time.Time `json:"from"`
 	To   time.Time `json:"to"`
 }
 
-func (w Window) metrics(ctx context.Context, db *gorm.DB, includeEnd bool) *gorm.DB {
+func (w Window) metrics(ctx context.Context, db *gorm.DB) *gorm.DB {
 	q := db.WithContext(ctx).Table("web_metrics").Where("timestamp >= ?", w.From)
 	if w.Site != "" {
 		q = q.Where("site = ?", w.Site)
-	}
-	if includeEnd {
-		return q.Where("timestamp <= ?", w.To)
 	}
 	return q.Where("timestamp < ?", w.To)
 }
@@ -34,11 +31,15 @@ type Summary struct {
 }
 
 func (w Window) Summary(ctx context.Context, db *gorm.DB) (Summary, error) {
-	perSession := w.metrics(ctx, db, false).Select("count(*) AS hits").Group("session_id")
+	return w.summary(ctx, db, 2)
+}
+
+func (w Window) summary(ctx context.Context, db *gorm.DB, decimals int) (Summary, error) {
+	perSession := w.metrics(ctx, db).Select("count(*) AS hits").Group("site, session_id")
 	var result Summary
 	err := db.WithContext(ctx).Table("(?) AS sessions", perSession).
 		Select(`count(*) AS sessions, coalesce(sum(hits),0) AS requests,
-  round(100.0 * count(*) FILTER (WHERE hits = 1) / nullif(count(*),0), 2) AS bounce_rate`).
+  round(100.0 * count(*) FILTER (WHERE hits = 1) / nullif(count(*),0), ?::int) AS bounce_rate`, decimals).
 		Scan(&result).Error
 	result.Window = w
 	return result, err
@@ -46,21 +47,30 @@ func (w Window) Summary(ctx context.Context, db *gorm.DB) (Summary, error) {
 
 func (w Window) Sessions(ctx context.Context, db *gorm.DB) (int64, error) {
 	var count int64
-	err := w.metrics(ctx, db, false).Distinct("session_id").Count(&count).Error
+	q := w.metrics(ctx, db)
+	if w.Site != "" {
+		err := q.Distinct("session_id").Count(&count).Error
+		return count, err
+	}
+	err := q.Select("count(DISTINCT (site,session_id))").Scan(&count).Error
 	return count, err
+}
+
+func (w Window) paths(ctx context.Context, db *gorm.DB) *gorm.DB {
+	return w.metrics(ctx, db).Select(
+		`site, session_id, timestamp, id, coalesce(nullif(regexp_replace(split_part(split_part(page, ?, 1), '#', 1), ?, '', 'i'), ''), '/') AS page`,
+		"?", `^([a-z][a-z0-9+.-]*:)?//[^/]*`)
 }
 
 // Page variants must be merged before counting sessions, not after ranking.
 func (w Window) TopPages(ctx context.Context, db *gorm.DB, limit int) ([]SiteTraffic, error) {
-	raw := w.metrics(ctx, db, false).Select(
-		`session_id, coalesce(nullif(regexp_replace(split_part(split_part(page, ?, 1), '#', 1), ?, '', 'i'), ''), '/') AS page`,
-		"?", `^([a-z][a-z0-9+.-]*:)?//[^/]*`)
+	raw := w.paths(ctx, db)
 	return pageCounts(db.WithContext(ctx).Table("(?) AS paths", raw).Limit(limit))
 }
 
 func pageCounts(q *gorm.DB) ([]SiteTraffic, error) {
 	pages := []SiteTraffic{}
-	err := q.Select("page, count(DISTINCT session_id) AS count").Group("page").Order("count DESC, page").Scan(&pages).Error
+	err := q.Select("page, count(DISTINCT (site,session_id)) AS count").Group("page").Order("count DESC, page").Scan(&pages).Error
 	return pages, err
 }
 
@@ -70,9 +80,9 @@ func (w Window) Series(ctx context.Context, db *gorm.DB, intervals int) ([]Traff
 		return nil, fmt.Errorf("invalid time range or interval count")
 	}
 	var rows []TrafficStat
-	err := w.metrics(ctx, db, false).Select(`
+	err := w.metrics(ctx, db).Select(`
  floor(extract(epoch from (timestamp - ?::timestamptz)) * 1000000 * ? / ?)::int AS bucket,
- count(DISTINCT session_id) AS unique_sessions, count(*) AS total_requests`, w.From, intervals, span.Microseconds()).
+ count(DISTINCT (site,session_id)) AS unique_sessions, count(*) AS total_requests`, w.From, intervals, span.Microseconds()).
 		Group("bucket").Scan(&rows).Error
 	if err != nil {
 		return nil, err

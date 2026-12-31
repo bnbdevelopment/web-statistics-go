@@ -1,8 +1,9 @@
 "use client";
-import { useEffect, useMemo, useState } from "react";
-import { Card, Col, Progress, Row, Typography, Skeleton, Empty, Select, Space, Tag } from "antd";
+import { useMemo, useState } from "react";
+import { Card, Col, Progress, Row, Typography, Empty, Select, Space } from "antd";
 import { FilterOutlined } from "@ant-design/icons";
-import { formatLocalDate } from "@/utils/date";
+import { formatInt, formatPercent } from "@/utils/format";
+import { LoadState, useApi } from "../useApi";
 
 interface FunnelStepStat {
   step: string;
@@ -18,83 +19,35 @@ interface FunnelResponse {
 }
 
 interface Props {
-  site: string;
-  from: Date | null;
-  to: Date | null;
+  query: string;
 }
 
 const { Text } = Typography;
 
-const Funnel = ({ site, from, to }: Props) => {
-  const [funnel, setFunnel] = useState<FunnelResponse | null>(null);
-  const [availablePages, setAvailablePages] = useState<string[]>([]);
+const Funnel = ({ query }: Props) => {
   const [customSteps, setCustomSteps] = useState<string[]>([]);
-  const [loading, setLoading] = useState(false);
-
-  // Fetch unique pages for the custom funnel step builder
-  useEffect(() => {
-    const fetchPages = async () => {
-      try {
-        const params = new URLSearchParams();
-        if (site) params.set("site", site);
-        if (from) params.set("from", formatLocalDate(from));
-        if (to) params.set("to", formatLocalDate(to));
-
-        const res = await fetch(`/api/v1/statistics/unique-pages?${params.toString()}`);
-        if (res.ok) {
-          const data = await res.json();
-          setAvailablePages(data.pages || []);
-        }
-      } catch (err) {
-        console.error("Failed to fetch unique pages for funnel:", err);
-      }
-    };
-    fetchPages();
-  }, [site, from, to]);
-
-  // Fetch funnel statistics
-  useEffect(() => {
-    const fetchFunnel = async () => {
-      setLoading(true);
-      try {
-        const params = new URLSearchParams();
-        if (site) params.set("site", site);
-        if (from) params.set("from", formatLocalDate(from));
-        if (to) params.set("to", formatLocalDate(to));
-        if (customSteps.length > 0) {
-          params.set("steps", customSteps.join(","));
-        }
-
-        const res = await fetch(`/api/v1/statistics/funnel?${params.toString()}`);
-        if (!res.ok) throw new Error("Funnel fetch failed");
-        const data = (await res.json()) as FunnelResponse;
-        setFunnel(data);
-      } catch (err) {
-        console.error("Funnel fetch error", err);
-        setFunnel(null);
-      } finally {
-        setLoading(false);
-      }
-    };
-
-    fetchFunnel();
-  }, [site, from, to, customSteps]);
+  const pages = useApi<{ pages: string[] | null }>(`statistics/unique-pages?${query}`);
+  const params = new URLSearchParams(query);
+  if (customSteps.length) params.set("steps", customSteps.join(","));
+  const result = useApi<FunnelResponse>(`statistics/funnel?${params}`);
+  const funnel = result.data;
 
   const renderedSteps = useMemo(() => {
-    if (!funnel || !funnel.steps.length) return null;
+    if (!funnel?.steps?.length || !funnel.firstStepSize) return null;
     return funnel.steps.map((step, index) => (
       <Card key={`${step.step}-${index}`} size="small" style={{ marginBottom: 12 }}>
-        <Row align="middle" justify="space-between">
-          <Col span={9}>
-            <Text strong>{`${index + 1}. ${step.step}`}</Text>
-            <div style={{ color: "#888", fontSize: 12 }}>
-              {step.users} felhasználó {index > 0 ? `(-${step.dropoff.toFixed(1)}% lemorzsolódás)` : ""}
+        <Row gutter={[12, 8]} align="middle" justify="space-between">
+          <Col xs={24} sm={10}>
+            <Text strong style={{ overflowWrap: "anywhere" }}>{`${index + 1}. ${step.step}`}</Text>
+            <div style={{ color: "#4d5a6b", fontSize: 12 }}>
+              {formatInt(step.users)} egyedi munkamenet {index > 0 ? `(-${formatPercent(step.dropoff, 1)} lemorzsolódás)` : ""}
             </div>
           </Col>
-          <Col span={15}>
+          <Col xs={24} sm={14}>
             <Progress
               percent={step.conversion}
-              strokeColor={index === funnel.steps.length - 1 ? "#52c41a" : "#1890ff"}
+              format={(percent) => formatPercent(percent ?? 0, 1)}
+              strokeColor={index === funnel.steps.length - 1 ? "#146343" : "#0f4c81"}
             />
           </Col>
         </Row>
@@ -106,46 +59,50 @@ const Funnel = ({ site, from, to }: Props) => {
     <div>
       <div style={{ marginBottom: 16 }}>
         <Space direction="vertical" style={{ width: "100%" }}>
-          <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-            <FilterOutlined style={{ color: "#1890ff" }} />
-            <Text type="secondary" style={{ fontSize: 12 }}>
-              Egyedi tölcsér összeállítása (válaszd ki a lépéseket sorrendben):
-            </Text>
-          </div>
+          <label
+            htmlFor="funnel-steps"
+            style={{ display: "flex", alignItems: "center", gap: 6, color: "#4d5a6b", fontSize: 12, fontWeight: 600 }}
+          >
+            <FilterOutlined aria-hidden="true" style={{ color: "#0f4c81" }} />
+            Egyedi tölcsér összeállítása (válaszd ki a lépéseket sorrendben):
+          </label>
           <Select
+            id="funnel-steps"
             mode="tags"
             style={{ width: "100%" }}
-            placeholder="Alapértelmezett tölcsér (vagy válassz ki aloldalakat...)"
+            placeholder="Alapértelmezett tölcsér (vagy válassz ki aloldalakat)"
             value={customSteps}
             onChange={(values) => setCustomSteps(values)}
-            options={availablePages.map((p) => ({ value: p, label: p }))}
+            loading={pages.status === "loading"}
+            options={(pages.data?.pages ?? []).map((p) => ({ value: p, label: p }))}
             allowClear
           />
+          {pages.status === "error" && <Text style={{ color: "#a61d24" }}>Hiba: Az oldalak listája nem tölthető be.</Text>}
         </Space>
       </div>
 
-      {loading ? (
-        <Skeleton active paragraph={{ rows: 4 }} />
-      ) : !funnel || !funnel.steps.length ? (
-        <Empty description="Nincs elég forgalom vagy egyező lépés a tölcsér megjelenítéséhez. Válassz konkrét oldalakat a fenti mezőben!" />
+      {result.status !== "ready" ? (
+        <LoadState status={result.status} />
+      ) : !funnel?.steps?.length || !funnel.firstStepSize ? (
+        <Empty description="Nincs elég forgalom a tölcsérhez. Válassz oldalakat a fenti mezőben." />
       ) : (
         <div>
           <Card
             size="small"
-            style={{ marginBottom: 16, background: "linear-gradient(120deg,#fdfbfb,#ebedee)" }}
+            style={{ marginBottom: 16, background: "#f6f5f1", borderColor: "#e2e0d8" }}
           >
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
               <div>
-                <Text strong style={{ fontSize: 15 }}>
-                  Összesített konverzió: {funnel.overallConversion}%
+                <Text strong style={{ fontSize: 15, color: "#18202c" }}>
+                  Összesített konverzió: {formatPercent(funnel.overallConversion, 1)}
                 </Text>
-                <div style={{ color: "#595959", fontSize: 12 }}>
-                  {funnel.firstStepSize} látogató lépett be az 1. lépésnél.
+                <div style={{ color: "#4d5a6b", fontSize: 12 }}>
+                  Az első lépésnél {formatInt(funnel.firstStepSize)} egyedi munkamenet indult.
                 </div>
               </div>
-              <Tag color={funnel.overallConversion > 10 ? "green" : "blue"}>
+              <span style={{ color: "#0f4c81", fontWeight: 600, fontSize: 13 }}>
                 {funnel.steps.length} lépéses tölcsér
-              </Tag>
+              </span>
             </div>
           </Card>
           {renderedSteps}

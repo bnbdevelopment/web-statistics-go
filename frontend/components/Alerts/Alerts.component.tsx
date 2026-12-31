@@ -1,7 +1,7 @@
 "use client";
-import { useEffect, useState } from "react";
 import { Alert, Empty } from "antd";
-import { formatLocalDate } from "@/utils/date";
+import { formatPercent } from "@/utils/format";
+import { LoadState, useList } from "../useApi";
 
 interface ArchetypeAlert {
   level: "info" | "warning" | "critical" | string;
@@ -12,37 +12,22 @@ interface ArchetypeAlert {
 }
 
 interface Props {
-  site: string;
-  from: Date | null;
-  to: Date | null;
+  query: string;
 }
 
-const Alerts = ({ site, from, to }: Props) => {
-  const [alerts, setAlerts] = useState<ArchetypeAlert[]>([]);
+const metricLabels: Record<string, string> = {
+  "Bounce rate": "Visszafordulási arány",
+  "Engagement score": "Elköteleződési pontszám csökkenése",
+  "Frusztrált archetípus aránya": "Elakadt munkamenetek aránya",
+};
 
-  useEffect(() => {
-    const fetchAlerts = async () => {
-      try {
-        const params = new URLSearchParams();
-        if (site) params.set("site", site);
-        if (from) params.set("from", formatLocalDate(from));
-        if (to) params.set("to", formatLocalDate(to));
-
-        const res = await fetch(`/api/v1/statistics/alerts?${params.toString()}`);
-        if (!res.ok) throw new Error("Alert fetch failed");
-        const data = await res.json();
-        setAlerts(data || []);
-      } catch (err) {
-        console.error("Alert fetch error", err);
-        setAlerts([]);
-      }
-    };
-
-    fetchAlerts();
-  }, [site, from, to]);
+const Alerts = ({ query }: Props) => {
+  const result = useList<ArchetypeAlert>(`statistics/alerts?${query}`);
+  if (result.status !== "ready") return <LoadState status={result.status} />;
+  const alerts = result.data;
 
   if (!alerts.length) {
-    return <Empty description="Nincs kritikus riasztás" />;
+    return <Empty description="Nincs riasztás." />;
   }
 
   const getAlertType = (level: string): "error" | "warning" | "info" => {
@@ -58,7 +43,7 @@ const Alerts = ({ site, from, to }: Props) => {
           key={idx}
           type={getAlertType(alert.level)}
           message={alert.message}
-          description={`${alert.metric}: ${alert.value.toFixed(1)} (küszöb ${alert.threshold})`}
+          description={`${metricLabels[alert.metric] ?? alert.metric}: ${formatPercent(alert.value, 1)} (küszöb: ${formatPercent(alert.threshold, 0)})`}
           showIcon
         />
       ))}

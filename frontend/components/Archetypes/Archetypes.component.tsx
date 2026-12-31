@@ -1,10 +1,9 @@
 "use client";
-import { useEffect, useState } from "react";
-import { Card, Row, Col, List, Tag, Spin, Alert, Empty } from "antd";
-import { formatLocalDate } from "@/utils/date";
+import { Card, Row, Col, List, Empty } from "antd";
+import { formatPercent } from "@/utils/format";
+import { LoadState, useList } from "../useApi";
 import { UserOutlined, ClockCircleOutlined, RetweetOutlined, AimOutlined } from "@ant-design/icons";
 
-// --- Types ---
 interface ArchetypeCharacteristic {
   name: string;
   value: string;
@@ -17,90 +16,59 @@ interface Archetype {
   example_session_id: string;
 }
 
-interface ArchetypesProps {
-  site: string;
-  from: Date | null;
-  to: Date | null;
-}
+const archetypeLabels: Record<string, string> = {
+  "Célirányos Látogató": "Célirányos munkamenet",
+  "Elmélyült Böngésző": "Elmélyült munkamenet",
+  "Frusztrált vagy Céltalan": "Elakadt vagy céltalan munkamenet",
+  "Általános Látogató": "Általános munkamenet",
+};
+
+const characteristicLabels: Record<string, string> = {
+  "Feltételezett Cél": "Feltételezett cél",
+};
 
 const ArchetypeIcon = ({ name }: { name: string }) => {
-    switch (name) {
-        case "Célirányos Látogató":
-            return <AimOutlined style={{ fontSize: 24, color: "#1890ff" }} />;
-        case "Elmélyült Böngésző":
-            return <ClockCircleOutlined style={{ fontSize: 24, color: "#52c41a" }} />;
-        case "Frusztrált vagy Céltalan":
-            return <RetweetOutlined style={{ fontSize: 24, color: "#f5222d" }} />;
-        default:
-            return <UserOutlined style={{ fontSize: 24, color: "#8c8c8c" }} />;
-    }
-}
-
-
-const Archetypes = ({ site, from, to }: ArchetypesProps) => {
-  const [archetypes, setArchetypes] = useState<Archetype[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    setLoading(true);
-    const fromDate = from ? `&from=${formatLocalDate(from)}` : "";
-    const toDate = to ? `&to=${formatLocalDate(to)}` : "";
-    const siteFilter = site ? `&site=${site}` : "";
-
-    fetch(`/api/v1/statistics/archetypes?${siteFilter}${fromDate}${toDate}`)
-      .then((response) => {
-        if (!response.ok) {
-          throw new Error("Network response was not ok");
-        }
-        return response.json();
-      })
-      .then((data: Archetype[]) => {
-        setArchetypes(data || []);
-        setError(null);
-      })
-      .catch((err) => {
-        console.error("Error fetching archetypes:", err);
-        setError("Failed to load archetype data.");
-        setArchetypes([]);
-      })
-      .finally(() => {
-        setLoading(false);
-      });
-  }, [site, from, to]);
-
-  if (loading) {
-    return <div style={{display: 'flex', justifyContent: 'center', padding: '48px'}}><Spin size="large" /></div>;
+  switch (name) {
+    case "Célirányos Látogató":
+      return <AimOutlined aria-hidden="true" style={{ fontSize: 20, color: "#0f4c81" }} />;
+    case "Elmélyült Böngésző":
+      return <ClockCircleOutlined aria-hidden="true" style={{ fontSize: 20, color: "#146343" }} />;
+    case "Frusztrált vagy Céltalan":
+      return <RetweetOutlined aria-hidden="true" style={{ fontSize: 20, color: "#a61d24" }} />;
+    default:
+      return <UserOutlined aria-hidden="true" style={{ fontSize: 20, color: "#4d5a6b" }} />;
   }
+};
 
-  if (error) {
-    return <Alert message={error} type="error" />;
-  }
-  
+const Archetypes = ({ query }: { query: string }) => {
+  const result = useList<Archetype>(`statistics/archetypes?${query}`);
+  if (result.status !== "ready") return <LoadState status={result.status} />;
+  const archetypes = result.data;
+
   if (archetypes.length === 0) {
-    return <Empty description="Nincs elég adat az archetípusok azonosításához." />;
+    return <Empty description="Nincs elég adat a viselkedési minták azonosításához." />;
   }
 
   return (
-    <Row gutter={[24, 24]}>
+    <Row gutter={[{ xs: 12, sm: 16, lg: 20 }, { xs: 12, sm: 16, lg: 20 }]}>
       {archetypes.map((archetype) => (
-        <Col xs={24} md={12} lg={6} key={archetype.name}>
+        <Col xs={24} sm={12} xl={6} key={archetype.name}>
           <Card
             title={
-                <div style={{display: 'flex', alignItems: 'center', gap: '8px'}}>
-                    <ArchetypeIcon name={archetype.name} />
-                    <span style={{fontWeight: 'bold'}}>{archetype.name}</span>
-                </div>
+              <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                <ArchetypeIcon name={archetype.name} />
+                <span style={{ fontWeight: 600 }}>{archetypeLabels[archetype.name] ?? archetype.name}</span>
+              </div>
             }
             style={{ height: "100%" }}
-            extra={<Tag color="blue">{archetype.percentage}%</Tag>}
+            extra={<strong style={{ color: "#0f4c81" }}>{formatPercent(archetype.percentage, 1)}</strong>}
           >
             <List
               dataSource={archetype.characteristics}
               renderItem={(item) => (
                 <List.Item>
                   <List.Item.Meta
-                    title={item.name}
+                    title={characteristicLabels[item.name] ?? item.name}
                     description={item.value}
                   />
                 </List.Item>

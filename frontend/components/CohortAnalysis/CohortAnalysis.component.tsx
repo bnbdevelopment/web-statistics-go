@@ -1,9 +1,10 @@
 "use client";
-import { useEffect, useState } from "react";
-import { formatLocalDate } from "@/utils/date";
+import { useState } from "react";
+import { LoadState, useList } from "../useApi";
+import { CHART_AXIS_LINE, CHART_COLORS, CHART_TICK, ChartFootnote, ChartLegend, ChartTooltipCard } from "../ChartParts";
+import { formatDate, formatInt, formatPercent } from "@/utils/format";
 import {
   Table,
-  Spin,
   Alert,
   Tooltip,
   Segmented,
@@ -11,13 +12,13 @@ import {
 } from "antd";
 import type { TableProps } from "antd";
 import {
-  LineChart,
-  Line,
+  AreaChart,
+  Area,
   XAxis,
   YAxis,
   CartesianGrid,
   ResponsiveContainer,
-  Legend,
+  Tooltip as ChartTooltip,
 } from "recharts";
 
 interface CohortData {
@@ -31,18 +32,18 @@ const CohortSummary = ({ data }: { data: CohortData[] }) => {
     return null;
   }
 
-  const keyWeek = 2; // Analyze performance at Week 2
+  const keyWeek = 2;
   let totalRetention = 0;
   let validCohorts = 0;
   let bestCohort = { date: "", retention: -1 };
-  
+
   data.forEach(cohort => {
     if (cohort.retention_data.length > keyWeek) {
       const retention = cohort.retention_data[keyWeek];
       totalRetention += retention;
       validCohorts++;
       if (retention > bestCohort.retention) {
-        bestCohort = { date: cohort.cohort_date, retention: retention };
+        bestCohort = { date: cohort.cohort_date, retention };
       }
     }
   });
@@ -52,17 +53,17 @@ const CohortSummary = ({ data }: { data: CohortData[] }) => {
   const averageRetention = totalRetention / validCohorts;
   const mostRecentCohort = data[0];
   const recentRetention = mostRecentCohort.retention_data.length > keyWeek ? mostRecentCohort.retention_data[keyWeek] : -1;
-  
+
   const trend = recentRetention > averageRetention ? "jobb" : "alacsonyabb";
-  const trendColor = recentRetention > averageRetention ? "green" : "orange";
+  const trendColor = recentRetention > averageRetention ? "#146343" : "#8a4f00";
 
   const insights = [];
 
   if (recentRetention >= 0) {
     insights.push(
       <li key="1">
-        A legfrissebb ({new Date(mostRecentCohort.cohort_date).toLocaleDateString()}) csoport megtartása a {keyWeek}. héten{" "}
-        <b style={{ color: trendColor }}>{recentRetention.toFixed(1)}%</b>, ami {trend} az átlagos {averageRetention.toFixed(1)}%-nál.
+        A legfrissebb ({formatDate(new Date(mostRecentCohort.cohort_date))}) csoport megtartása a {keyWeek}. héten{" "}
+        <strong style={{ color: trendColor }}>{formatPercent(recentRetention, 1)}</strong>, ami {trend} az átlagos {formatPercent(averageRetention, 1)}-nál.
       </li>
     );
   }
@@ -70,82 +71,40 @@ const CohortSummary = ({ data }: { data: CohortData[] }) => {
   if (bestCohort.retention >= 0) {
     insights.push(
       <li key="2">
-        A legjobban teljesítő csoport a <b style={{color: "green"}}>{new Date(bestCohort.date).toLocaleDateString()}-i</b> volt, {bestCohort.retention.toFixed(1)}%-os megtartással a {keyWeek}. héten.
+        A legjobban teljesítő csoport a <strong style={{ color: "#146343" }}>{formatDate(new Date(bestCohort.date))}-i</strong> volt, {formatPercent(bestCohort.retention, 1)}-os megtartással a {keyWeek}. héten.
       </li>
     );
   }
 
   return (
     <Alert
-      message="Gyors Elemzés"
+      message="Gyors elemzés"
       description={<ul>{insights}</ul>}
       type="success"
       showIcon
-      style={{ marginBottom: "24px" }}
+      style={{ marginBottom: 20 }}
     />
   );
 };
 
+function retentionCellStyle(percentage: number): { background: string; color: string } {
+  if (percentage <= 0) return { background: "#eff2f6", color: "#102540" };
+  if (percentage <= 10) return { background: "#d4eaff", color: "#102540" };
+  if (percentage <= 25) return { background: "#94caff", color: "#102540" };
+  if (percentage <= 50) return { background: "#53a4ed", color: "#102540" };
+  return { background: "#0f4c81", color: "#ffffff" };
+}
 
-const CohortAnalysis = ({
-  site,
-  from,
-  to,
-}: {
-  site?: string;
-  from?: Date | null;
-  to?: Date | null;
-}) => {
-  const [data, setData] = useState<CohortData[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+const CohortAnalysis = ({ query }: { query: string }) => {
   const [view, setView] = useState<string | number>("Táblázat");
   const numberOfWeeks = 12;
-
-  useEffect(() => {
-    setLoading(true);
-    const fromDate = from ? `&from=${formatLocalDate(from)}` : "";
-    const toDate = to ? `&to=${formatLocalDate(to)}` : "";
-    const siteFilter = site ? `&site=${site}` : "";
-
-    fetch(
-      `/api/v1/cohort?weeks=${numberOfWeeks}${siteFilter}${fromDate}${toDate}`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-      },
-    )
-      .then((response) => {
-        if (!response.ok) {
-          throw new Error("Network response was not ok");
-        }
-        return response.json();
-      })
-      .then((data) => {
-        setData(data || []);
-        setError(null);
-      })
-      .catch((err) => {
-        console.error("Error fetching cohort data:", err);
-        setError("Failed to load cohort data.");
-        setData([]);
-      })
-      .finally(() => {
-        setLoading(false);
-      });
-  }, [site, from, to]);
-
-  const getColorForPercentage = (percentage: number) => {
-    if (percentage < 0) return "#ffffff"; // Should not happen
-    if (percentage > 50) return "rgba(34, 197, 94, 0.7)"; // Strong Green
-    if (percentage > 25) return "rgba(163, 230, 53, 0.6)"; // Light Green
-    if (percentage > 10) return "rgba(251, 191, 36, 0.5)"; // Light Orange/Yellow
-    return "rgba(252, 165, 165, 0.4)"; // Light Red
-  };
+  const result = useList<CohortData>(`cohort?${query}&weeks=${numberOfWeeks}`, "POST");
+  if (result.status !== "ready") return <LoadState status={result.status} />;
+  const data = result.data;
 
   const calculateAverageRetention = () => {
     if (!data || data.length === 0) return [];
-    
+
     const weeklyAverages = Array(numberOfWeeks).fill(0);
     const cohortCountsPerWeek = Array(numberOfWeeks).fill(0);
 
@@ -159,57 +118,61 @@ const CohortAnalysis = ({
     });
 
     return weeklyAverages.map((total, index) => ({
-      name: `Hét ${index}`,
-      "Átlagos megtartás": cohortCountsPerWeek[index] > 0 ? (total / cohortCountsPerWeek[index]).toFixed(2) : 0,
+      name: `${index}. hét`,
+      value: cohortCountsPerWeek[index] > 0 ? total / cohortCountsPerWeek[index] : 0,
     }));
   };
 
   const renderTableView = () => {
     const columns: TableProps<CohortData>["columns"] = [
       {
-        title: "Kohorsz",
+        title: "Hét",
         dataIndex: "cohort_date",
         key: "cohort_date",
-        render: (text: string) => new Date(text).toLocaleDateString(),
+        render: (text: string) => formatDate(new Date(text)),
         fixed: "left",
       },
       {
-        title: "Felhasználók",
+        title: "Egyedi munkamenetek",
         dataIndex: "total_users",
         key: "total_users",
+        align: "right",
+        render: (val: number) => formatInt(val),
         fixed: "left",
       },
       {
         title: "Megtartás hetek szerint",
         children: Array.from({ length: numberOfWeeks }, (_, i) => ({
-          title: `Hét ${i}`,
+          title: `${i}. hét`,
           dataIndex: "retention_data",
           key: `week_${i}`,
           render: (retention_data: number[], record: CohortData) => {
             const percentage = retention_data[i];
-            const returningUsers = Math.round(
+            const returningSessions = Math.round(
               (record.total_users * percentage) / 100,
             );
-            const tooltipText = `A ${new Date(
-              record.cohort_date,
-            ).toLocaleDateString()} héten érkezett ${
-              record.total_users
-            } felhasználóból ${returningUsers} tért vissza a(z) ${i}. héten.`;
+            const cohortDate = formatDate(new Date(record.cohort_date));
+            const tooltipText = `A ${cohortDate} héten érkezett ${formatInt(record.total_users)} munkamenetből ${formatInt(returningSessions)} tért vissza a(z) ${i}. héten.`;
+            const cellStyle = retentionCellStyle(percentage);
 
             return (
-              <Tooltip title={tooltipText}>
-                <div
+              <Tooltip title={tooltipText} trigger={["hover", "focus", "click"]}>
+                <button
+                  type="button"
+                  aria-label={tooltipText}
                   style={{
-                    backgroundColor: getColorForPercentage(percentage),
-                    padding: "10px",
-                    color: "black",
+                    backgroundColor: cellStyle.background,
+                    color: cellStyle.color,
+                    width: "100%",
+                    border: 0,
+                    padding: "10px 6px",
                     textAlign: "center",
-                    borderRadius: "4px",
-                    cursor: "pointer",
+                    borderRadius: 4,
+                    font: "inherit",
                   }}
                 >
-                  {percentage.toFixed(2)}%
-                </div>
+                  {formatPercent(percentage, 1)}
+                </button>
               </Tooltip>
             );
           },
@@ -233,84 +196,80 @@ const CohortAnalysis = ({
     const chartData = calculateAverageRetention();
 
     return (
-      <ResponsiveContainer width="100%" height={400}>
-        <LineChart data={chartData}>
-          <CartesianGrid strokeDasharray="3 3" />
-          <XAxis dataKey="name" />
-          <YAxis
-            label={{
-              value: "Megtartás (%)",
-              angle: -90,
-              position: "insideLeft",
-            }}
-            domain={[0, 100]}
-          />
-          <Tooltip />
-          <Legend />
-          <Line
-            key="average_retention"
-            type="monotone"
-            dataKey="Átlagos megtartás"
-            stroke="#8884d8"
-            strokeWidth={3}
-          />
-        </LineChart>
-      </ResponsiveContainer>
+      <>
+        <ChartLegend items={[{ color: CHART_COLORS.primary, label: "Átlagos megtartás (%)", kind: "line" }]} />
+        <ResponsiveContainer width="100%" height={340}>
+          <AreaChart data={chartData} margin={{ top: 8, right: 8 }}>
+            <CartesianGrid strokeDasharray="3 3" vertical={false} stroke={CHART_COLORS.grid} />
+            <XAxis dataKey="name" axisLine={CHART_AXIS_LINE} tickLine={false} tick={CHART_TICK} />
+            <YAxis
+              domain={[0, 100]}
+              axisLine={CHART_AXIS_LINE}
+              tickLine={false}
+              tick={CHART_TICK}
+              tickFormatter={(value: number) => `${value}%`}
+            />
+            <ChartTooltip
+              content={({ active, payload }) => {
+                const point: { name: string; value: number } | undefined = payload?.[0]?.payload;
+                if (!active || !point) return null;
+                return (
+                  <ChartTooltipCard
+                    title={point.name}
+                    rows={[{ label: "Átlagos megtartás", value: formatPercent(point.value, 1), color: CHART_COLORS.primary }]}
+                  />
+                );
+              }}
+            />
+            <Area
+              type="monotone"
+              dataKey="value"
+              name="Átlagos megtartás (%)"
+              stroke={CHART_COLORS.primary}
+              strokeWidth={2.5}
+              fill={CHART_COLORS.primary}
+              fillOpacity={0.08}
+              isAnimationActive={false}
+            />
+          </AreaChart>
+        </ResponsiveContainer>
+        <ChartFootnote>Budapesti idő szerint.</ChartFootnote>
+      </>
     );
   };
 
-  if (loading) {
-    return <Spin size="large" />;
-  }
-
-  if (error) {
-    return <Alert message={error} type="error" />;
-  }
-
   return (
-    <div>
+    <div style={{ minWidth: 0, maxWidth: "100%" }}>
       <CohortSummary data={data} />
       <Alert
         message="Hogyan kell értelmezni ezt az elemzést?"
         description={
           <div>
             <p>
-              Ez az elemzés a felhasználói megtartást mutatja. A felhasználókat
-              csoportokba (kohorszokba) soroljuk az első látogatásuk hete
-              alapján.
+              A csoportokat a munkamenet-azonosító első előfordulásának hete
+              alapján képezzük a kiválasztott időszakon belül.
             </p>
             <p>
-              <b>Táblázat nézet:</b> Minden sor egy-egy kohorszot jelöl,
-              melyek az első látogatásuk hete alapján csoportosított
-              felhasználók. Az oszlopok a kohorsz hetétől eltelt heteket mutatják
-              (pl. &apos;Hét 0&apos; az első látogatás hete, &apos;Hét 1&apos; az azt követő hét,
-              stb.). A cellákban az látható, hogy az adott kohorszba tartozó
-              felhasználók hány százaléka tért vissza az adott, első látogatásukat
-              követő héten. A sötétebb szín magasabb megtartást jelez.
-            </p>
-            <p>
-              <b>Grafikon nézet:</b> Minden vonal egy-egy kohorszot ábrázol. A
-              grafikonon könnyen összehasonlítható, hogy a különböző
-              időszakokban szerzett felhasználók megtartása hogyan alakult az
-              idő múlásával. Egy magasabban futó vonal jobb felhasználói
-              hűséget jelent.
+              A táblázat megmutatja, hogy az adott csoport azonosítóinak hány
+              százaléka jelent meg újra az egyes heteken. A 0. hét az első előfordulás hete.
+              A grafikon a csoportok átlagos megtartását mutatja.
             </p>
           </div>
         }
         type="info"
         showIcon
-        style={{ marginBottom: "24px" }}
+        style={{ marginBottom: 20 }}
       />
       <Segmented
         options={["Táblázat", "Grafikon"]}
         value={view}
         onChange={setView}
-        style={{ marginBottom: "24px" }}
+        style={{ marginBottom: 20 }}
       />
       {data && data.length > 0 ? (
         view === "Táblázat" ? renderTableView() : renderChartView()
       ) : (
-        <Empty description="Nincs elegendő adat a kohorsz elemzéshez." />
+        <Empty description="Nincs elég adat a heti megtartás elemzéséhez." />
       )}
     </div>
   );

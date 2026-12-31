@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -17,13 +18,20 @@ import (
 )
 
 type analytics struct {
-	db    *gorm.DB
-	sites []string
-	slots chan struct{}
+	db      *gorm.DB
+	sites   []string
+	slots   chan struct{}
+	mu      sync.RWMutex
+	reports map[string]weeklyReport
+}
+
+type Handler struct {
+	http.Handler
+	analytics *analytics
 }
 
 // FromEnv returns a nil handler when MCP is disabled or misconfigured.
-func FromEnv(db *gorm.DB) (http.Handler, error) {
+func FromEnv(db *gorm.DB) (*Handler, error) {
 	raw := os.Getenv("MCP_ENABLED")
 	if raw == "" {
 		return nil, nil
@@ -52,13 +60,13 @@ func FromEnv(db *gorm.DB) (http.Handler, error) {
 	if db != nil {
 		db = db.Session(&gorm.Session{Logger: logger.Default.LogMode(logger.Silent)})
 	}
-	a := &analytics{db: db, sites: sites, slots: make(chan struct{}, 4)}
+	a := &analytics{db: db, sites: sites, slots: make(chan struct{}, 4), reports: make(map[string]weeklyReport)}
 	server := a.server()
 	transport := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, &mcp.StreamableHTTPOptions{
 		Stateless: true, JSONResponse: true, MaxRequestBodyBytes: 64 << 10, PropagateRequestCancellation: true,
 	})
 	expected := []byte("Bearer " + token)
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		if len(r.Header.Values("Origin")) != 0 {
 			http.Error(w, "Forbidden", http.StatusForbidden)
@@ -71,7 +79,8 @@ func FromEnv(db *gorm.DB) (http.Handler, error) {
 			return
 		}
 		transport.ServeHTTP(w, r)
-	}), nil
+	})
+	return &Handler{handler, a}, nil
 }
 
 func addTool[In, Out any](s *mcp.Server, a *analytics, name, description string, run func(context.Context, In) (Out, error)) {

@@ -18,6 +18,19 @@ var defaultAlertThresholds = alertThresholds{
 	EngagementDrop:  15,
 }
 
+// SessionAlerts derives all current metrics from the same set of visits.
+func SessionAlerts(current, previous []SessionFeature) []structs.ArchetypeAlert {
+	bounces := 0
+	for _, session := range current {
+		if session.PageCount == 1 {
+			bounces++
+		}
+	}
+	bounceRate := math.Round(percentage(bounces, len(current))*10) / 10
+	return GenerateAlerts(archetypesFromSessions(current), GetEngagementInsights(current).Average,
+		GetEngagementInsights(previous).Average, bounceRate)
+}
+
 // GenerateAlerts combines archetype mix, engagement scores, and funnel data to produce alert hints.
 func GenerateAlerts(archetypes []structs.Archetype, currentEngagement float64, previousEngagement float64, bounceRate float64) []structs.ArchetypeAlert {
 	threshold := defaultAlertThresholds
@@ -27,7 +40,7 @@ func GenerateAlerts(archetypes []structs.Archetype, currentEngagement float64, p
 	if frustrated != nil && frustrated.Percentage >= threshold.FrustratedShare {
 		alerts = append(alerts, structs.ArchetypeAlert{
 			Level:     "warning",
-			Message:   "A frusztrált felhasználók aránya meghaladja a 35%-ot – ellenőrizd a hibákat vagy UX akadályokat.",
+			Message:   "A munkamenetek legalább 35%-ában elakadásra utaló mintát találtunk. Érdemes megnézni az ismétléseket és a visszalépéseket.",
 			Metric:    "Frusztrált archetípus aránya",
 			Value:     frustrated.Percentage,
 			Threshold: threshold.FrustratedShare,
@@ -37,7 +50,7 @@ func GenerateAlerts(archetypes []structs.Archetype, currentEngagement float64, p
 	if bounceRate >= threshold.BounceRate {
 		alerts = append(alerts, structs.ArchetypeAlert{
 			Level:     "critical",
-			Message:   "Kiugróan magas visszafordulási arány – a landing oldal nem konvertál.",
+			Message:   "A munkamenetek legalább 60%-a egyetlen kérésből állt. Ellenőrizd a belépési oldalakat.",
 			Metric:    "Bounce rate",
 			Value:     bounceRate,
 			Threshold: threshold.BounceRate,

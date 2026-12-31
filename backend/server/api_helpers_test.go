@@ -21,8 +21,8 @@ func TestParseDateRange(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Unexpected error: %v", err)
 	}
-	expectedStart, _ := time.Parse(dateLayout, startStr)
-	expectedEnd, _ := time.Parse(dateLayout, endStr)
+	expectedStart, _ := time.Parse(time.RFC3339, "2026-08-31T22:00:00Z")
+	expectedEnd, _ := time.Parse(time.RFC3339, "2026-09-15T22:00:00Z")
 	if !start.Equal(expectedStart) || !end.Equal(expectedEnd) {
 		t.Errorf("Date mismatch: got (%v, %v), want (%v, %v)", start, end, expectedStart, expectedEnd)
 	}

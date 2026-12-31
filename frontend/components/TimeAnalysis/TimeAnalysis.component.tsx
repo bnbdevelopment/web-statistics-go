@@ -1,13 +1,13 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { Card, Col, Row } from "antd";
-import { formatLocalDate } from "@/utils/date";
+import { Card, Col, Empty, Row } from "antd";
+import { LoadState, useList } from "../useApi";
+import { CHART_AXIS_LINE, CHART_COLORS, CHART_TICK, ChartFootnote, ChartLegend, ChartTooltipCard } from "../ChartParts";
+import { formatDecimal } from "@/utils/format";
 import {
   Bar,
   BarChart,
   CartesianGrid,
-  Legend,
   ResponsiveContainer,
   Tooltip,
   XAxis,
@@ -15,12 +15,6 @@ import {
   AreaChart,
   Area,
 } from "recharts";
-
-interface TimeAnalysisProps {
-  site: string;
-  from: Date | null;
-  to: Date | null;
-}
 
 interface DayData {
   day: string;
@@ -32,84 +26,96 @@ interface HourData {
   count: number;
 }
 
-const TimeAnalysis = ({ site, from, to }: TimeAnalysisProps) => {
-  const [dayData, setDayData] = useState<DayData[]>([]);
-  const [hourData, setHourData] = useState<HourData[]>([]);
-
-  useEffect(() => {
-    const fromDate = from ? `&from=${formatLocalDate(from)}` : "";
-    const toDate = to ? `&to=${formatLocalDate(to)}` : "";
-
-    // Fetch traffic by day of week
-    fetch(
-      `/api/v1/statistics/traffic-by-day-of-week?site=${site}${fromDate}${toDate}`,
-    )
-      .then((response) => response.json())
-      .then((data) => setDayData(data || []))
-      .catch((error) =>
-        console.error("Error fetching traffic by day:", error),
-      );
-
-    // Fetch traffic by hour of day
-    fetch(
-      `/api/v1/statistics/traffic-by-hour-of-day?site=${site}${fromDate}${toDate}`,
-    )
-      .then((response) => response.json())
-      .then((data) => setHourData(data || []))
-      .catch((error) =>
-        console.error("Error fetching traffic by hour:", error),
-      );
-  }, [site, from, to]);
-
-  const formattedHourData = hourData.map(item => ({
+const TimeAnalysis = ({ query }: { query: string }) => {
+  const days = useList<DayData>(`statistics/traffic-by-day-of-week?${query}`);
+  const hours = useList<HourData>(`statistics/traffic-by-hour-of-day?${query}`);
+  const formattedHourData = (hours.data ?? []).map(item => ({
     ...item,
-    hourLabel: `${String(item.hour).padStart(2, '0')}:00`
+    hourLabel: `${String(item.hour).padStart(2, "0")}:00`,
   }));
 
   return (
-    <Row gutter={[24, 24]} style={{ marginTop: "24px" }}>
+    <Row gutter={[{ xs: 12, sm: 16, lg: 20 }, { xs: 12, sm: 16, lg: 20 }]}>
       <Col xs={24} lg={12}>
-        <Card title="Forgalom a hét napjai szerint (átlagos)">
-          <div style={{ width: "100%", height: 400 }}>
-            <ResponsiveContainer>
-              <BarChart data={dayData}>
-                <CartesianGrid strokeDasharray="3 3" />
-                <XAxis dataKey="day" />
-                <YAxis />
-                <Tooltip formatter={(value: number) => [value.toFixed(2), "Átlagos látogatások"]} />
-                <Legend />
-                <Bar dataKey="count" fill="#8884d8" name="Átlagos látogatások" />
-              </BarChart>
-            </ResponsiveContainer>
-          </div>
+        <Card title="Átlagos egyedi munkamenetek a hét napjai szerint">
+          {days.status !== "ready" ? <LoadState status={days.status} /> :
+            !days.data.some(row => row.count > 0) ? <Empty description="Nincs forgalmi adat." /> : (
+              <>
+                <ChartLegend items={[{ color: CHART_COLORS.primary, label: "Átlagos egyedi munkamenetek", kind: "bar" }]} />
+                <div style={{ width: "100%", height: 340 }}>
+                  <ResponsiveContainer>
+                    <BarChart data={days.data} margin={{ top: 8, right: 8 }}>
+                      <CartesianGrid strokeDasharray="3 3" vertical={false} stroke={CHART_COLORS.grid} />
+                      <XAxis dataKey="day" axisLine={CHART_AXIS_LINE} tickLine={false} tick={CHART_TICK} />
+                      <YAxis axisLine={CHART_AXIS_LINE} tickLine={false} tick={CHART_TICK} />
+                      <Tooltip
+                        content={({ active, payload }) => {
+                          const point: DayData | undefined = payload?.[0]?.payload;
+                          if (!active || !point) return null;
+                          return (
+                            <ChartTooltipCard
+                              title={point.day}
+                              rows={[{ label: "Átlagos egyedi munkamenetek", value: formatDecimal(point.count, 2), color: CHART_COLORS.primary }]}
+                            />
+                          );
+                        }}
+                      />
+                      <Bar
+                        dataKey="count"
+                        fill={CHART_COLORS.primary}
+                        name="Átlagos egyedi munkamenetek"
+                        radius={[4, 4, 0, 0]}
+                        maxBarSize={36}
+                        isAnimationActive={false}
+                      />
+                    </BarChart>
+                  </ResponsiveContainer>
+                </div>
+                <ChartFootnote>Budapesti idő szerint.</ChartFootnote>
+              </>
+            )}
         </Card>
       </Col>
       <Col xs={24} lg={12}>
-        <Card title="Átlagos forgalom a nap órái szerint">
-          <div style={{ width: "100%", height: 400 }}>
-            <ResponsiveContainer>
-              <AreaChart data={formattedHourData}>
-                <defs>
-                  <linearGradient id="colorTime" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor="#82ca9d" stopOpacity={0.8} />
-                    <stop offset="95%" stopColor="#82ca9d" stopOpacity={0} />
-                  </linearGradient>
-                </defs>
-                <CartesianGrid strokeDasharray="3 3" />
-                <XAxis dataKey="hourLabel" />
-                <YAxis />
-                <Tooltip formatter={(value: number) => [value.toFixed(2), "Átlagos látogatások"]} />
-                <Legend />
-                <Area
-                  type="monotone"
-                  dataKey="count"
-                  stroke="#82ca9d"
-                  fill="url(#colorTime)"
-                  name="Átlagos látogatások"
-                />
-              </AreaChart>
-            </ResponsiveContainer>
-          </div>
+        <Card title="Átlagos egyedi munkamenetek a nap órái szerint">
+          {hours.status !== "ready" ? <LoadState status={hours.status} /> :
+            !hours.data.some(row => row.count > 0) ? <Empty description="Nincs forgalmi adat." /> : (
+              <>
+                <ChartLegend items={[{ color: CHART_COLORS.secondary, label: "Átlagos egyedi munkamenetek", kind: "line" }]} />
+                <div style={{ width: "100%", height: 340 }}>
+                  <ResponsiveContainer>
+                    <AreaChart data={formattedHourData} margin={{ top: 8, right: 8 }}>
+                      <CartesianGrid strokeDasharray="3 3" vertical={false} stroke={CHART_COLORS.grid} />
+                      <XAxis dataKey="hourLabel" axisLine={CHART_AXIS_LINE} tickLine={false} tick={CHART_TICK} />
+                      <YAxis axisLine={CHART_AXIS_LINE} tickLine={false} tick={CHART_TICK} />
+                      <Tooltip
+                        content={({ active, payload }) => {
+                          const point: (HourData & { hourLabel: string }) | undefined = payload?.[0]?.payload;
+                          if (!active || !point) return null;
+                          return (
+                            <ChartTooltipCard
+                              title={point.hourLabel}
+                              rows={[{ label: "Átlagos egyedi munkamenetek", value: formatDecimal(point.count, 2), color: CHART_COLORS.secondary }]}
+                            />
+                          );
+                        }}
+                      />
+                      <Area
+                        type="monotone"
+                        dataKey="count"
+                        stroke={CHART_COLORS.secondary}
+                        strokeWidth={2.5}
+                        fill={CHART_COLORS.secondary}
+                        fillOpacity={0.08}
+                        name="Átlagos egyedi munkamenetek"
+                        isAnimationActive={false}
+                      />
+                    </AreaChart>
+                  </ResponsiveContainer>
+                </div>
+                <ChartFootnote>Budapesti idő szerint.</ChartFootnote>
+              </>
+            )}
         </Card>
       </Col>
     </Row>

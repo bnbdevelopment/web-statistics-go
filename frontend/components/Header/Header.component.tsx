@@ -1,90 +1,96 @@
 "use client";
-import { Row, Col, Typography, Select, DatePicker } from "antd";
-import { useSearchParams, useRouter } from "next/navigation";
+import { Row, Col, Select, DatePicker } from "antd";
+import { useSearchParams } from "next/navigation";
+import huHU from "antd/locale/hu_HU";
+import "dayjs/locale/hu";
 import Image from "next/image";
 
 const { RangePicker } = DatePicker;
-const { Title } = Typography;
 
 interface HeaderProps {
   sites: string[];
   selectedSite: string;
-  onSiteChange: (site: string) => void;
   onDateChange: (dates: [Date | null, Date | null]) => void;
 }
 
 export default function Header({
   sites,
   selectedSite,
-  onSiteChange,
   onDateChange,
 }: HeaderProps) {
   const searchParams = useSearchParams();
-  const router = useRouter();
 
   return (
-    <header
-      style={{
-        background: "#fafafa",
-        padding: "16px 24px",
-        borderBottom: "1px solid #f0f0f0",
-      }}
-    >
-      <Row justify="space-between" align="middle" gutter={[16, 16]}>
-        <Col>
-          <Row align="middle" gutter={16}>
-            <Col>
-              <Image src="/logo.png" alt="logo" width={32} height={32} />
-            </Col>
-            <Col>
-              <Title level={4} style={{ margin: 0 }}>
+    <header className="site-header">
+      <div className="site-header-inner">
+        <Row justify="space-between" align="bottom" gutter={[16, 12]}>
+          <Col>
+            <div style={{ display: "flex", alignItems: "center", gap: 10, minHeight: 36 }}>
+              <Image src="/logo.png" alt="" width={28} height={28} priority />
+              <span
+                style={{
+                  fontSize: "1.125rem",
+                  fontWeight: 700,
+                  letterSpacing: "-0.01em",
+                  color: "#18202c",
+                }}
+              >
                 Statisztikák
-              </Title>
-            </Col>
-          </Row>
-        </Col>
-        <Col xs={24} sm={24} md={12}>
-          <Row gutter={[16, 16]} justify="end">
-            <Col xs={24} sm={12}>
-              <Select
-                style={{ width: "100%" }}
-                placeholder="Válassz webhelyet"
-                value={selectedSite || ""}
-                allowClear
-                options={[
-                  { value: "", label: "Összes webhely" },
-                  ...sites
-                    .filter((site) => site !== "")
-                    .map((site: string) => ({ value: site, label: site })),
-                ]}
-                onChange={(value) => {
-                  const siteVal = value || "";
-                  onSiteChange(siteVal);
-                  const params = new URLSearchParams(searchParams.toString());
-                  if (siteVal) {
-                    params.set("site", siteVal);
-                  } else {
-                    params.delete("site");
-                  }
-                  router.replace(`?${params.toString()}`);
-                }}
-              />
-            </Col>
-            <Col xs={24} sm={12}>
-              <RangePicker
-                style={{ width: "100%" }}
-                onChange={(dates: any) => {
-                  onDateChange(
-                    dates
-                      ? [dates[0]?.["$d"] || null, dates[1]?.["$d"] || null]
-                      : [null, null],
-                  );
-                }}
-              />
-            </Col>
-          </Row>
-        </Col>
-      </Row>
+              </span>
+            </div>
+          </Col>
+          <Col xs={24} md={14} lg={12}>
+            <Row gutter={[12, 12]} justify="end">
+              <Col xs={24} sm={11}>
+                <label htmlFor="site-select" className="control-label">
+                  Webhely
+                </label>
+                <Select
+                  id="site-select"
+                  style={{ width: "100%" }}
+                  placeholder="Válassz webhelyet"
+                  value={selectedSite || ""}
+                  allowClear
+                  options={[
+                    { value: "", label: "Összes webhely" },
+                    ...sites
+                      .filter((site) => site !== "")
+                      .map((site: string) => ({ value: site, label: site })),
+                  ]}
+                  onChange={(value) => {
+                    const siteVal = value || "";
+                    const params = new URLSearchParams(searchParams.toString());
+                    if (siteVal) {
+                      params.set("site", siteVal);
+                    } else {
+                      params.delete("site");
+                    }
+                    window.history.replaceState(null, "", `?${params.toString()}`);
+                  }}
+                />
+              </Col>
+              <Col xs={24} sm={13}>
+                <label htmlFor="date-range" className="control-label">
+                  Időszak
+                </label>
+                <RangePicker
+                  id="date-range"
+                  style={{ width: "100%" }}
+                  locale={huHU.DatePicker}
+                  placeholder={["Kezdőnap", "Zárónap"]}
+                  onChange={(dates) => {
+                    onDateChange(
+                      dates
+                        ? [dates[0]?.toDate() ?? null, dates[1]?.toDate() ?? null]
+                        : [null, null],
+                    );
+                  }}
+                />
+              </Col>
+            </Row>
+          </Col>
+        </Row>
+      </div>
     </header>
   );
 }

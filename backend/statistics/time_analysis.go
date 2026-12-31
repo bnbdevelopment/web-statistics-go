@@ -1,6 +1,7 @@
 package statistics
 
 import (
+	"context"
 	"fmt"
 	"math"
 	"statistics/database"
@@ -17,13 +18,8 @@ type dowResult struct {
 // countWeekdays counts the occurrences of each weekday within a given date range.
 func countWeekdays(from, to time.Time) map[time.Weekday]int {
 	counts := make(map[time.Weekday]int)
-	// Normalize to the start of the day
-	current := time.Date(from.Year(), from.Month(), from.Day(), 0, 0, 0, 0, from.Location())
-	endDay := time.Date(to.Year(), to.Month(), to.Day(), 0, 0, 0, 0, to.Location())
-
-	for !current.After(endDay) {
+	for current := localMidnight(from); current.Before(to); current = current.AddDate(0, 0, 1) {
 		counts[current.Weekday()]++
-		current = current.AddDate(0, 0, 1)
 	}
 	return counts
 }
@@ -36,15 +32,9 @@ func GetTrafficByDayOfWeek(site string, from, to time.Time) ([]structs.TrafficBy
 	dayMapping := []string{"Vasárnap", "Hétfő", "Kedd", "Szerda", "Csütörtök", "Péntek", "Szombat"}
 	weekdayCounts := countWeekdays(from, to)
 
-	query := database.Session.
-		Model(&structs.WebMetric{}).
-		Select("EXTRACT(DOW FROM timestamp) as day, COUNT(DISTINCT session_id) as count").
-		Where("timestamp BETWEEN ? AND ?", from, to)
-
-	if site != "" {
-		query = query.Where("site = ?", site)
-	}
-
+	window := Window{Site: site, From: from, To: to}
+	query := window.metrics(context.Background(), database.Session).
+		Select("EXTRACT(DOW FROM timestamp AT TIME ZONE 'Europe/Budapest') as day, COUNT(DISTINCT (site,session_id)) as count")
 	err := query.Group("day").Order("day").Find(&results).Error
 	if err != nil {
 		return nil, fmt.Errorf("failed to query traffic by day of week: %w", err)
@@ -80,21 +70,17 @@ func GetTrafficByDayOfWeek(site string, from, to time.Time) ([]structs.TrafficBy
 func GetTrafficByHourOfDay(site string, from, to time.Time) ([]structs.TrafficByHour, error) {
 	var results []structs.TrafficByHour
 
-	// Calculate number of days in the range, rounding up. Minimum of 1.
 	numberOfDays := math.Ceil(to.Sub(from).Hours() / 24)
+	if days, ok := wholeLocalDays(from, to); ok {
+		numberOfDays = float64(days)
+	}
 	if numberOfDays < 1 {
 		numberOfDays = 1
 	}
 
-	query := database.Session.
-		Model(&structs.WebMetric{}).
-		Select("EXTRACT(HOUR FROM timestamp) as hour, COUNT(DISTINCT session_id) as count").
-		Where("timestamp BETWEEN ? AND ?", from, to)
-
-	if site != "" {
-		query = query.Where("site = ?", site)
-	}
-
+	window := Window{Site: site, From: from, To: to}
+	query := window.metrics(context.Background(), database.Session).
+		Select("EXTRACT(HOUR FROM timestamp AT TIME ZONE 'Europe/Budapest') as hour, COUNT(DISTINCT (site,session_id)) as count")
 	err := query.Group("hour").Order("hour").Find(&results).Error
 	if err != nil {
 		return nil, fmt.Errorf("failed to query traffic by hour of day: %w", err)

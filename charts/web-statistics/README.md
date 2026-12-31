@@ -91,7 +91,9 @@ See [values.yaml](values.yaml) for probes, resources, autoscaling, disruption bu
 
 The backend image supports a dedicated `migrate` command. With migrations enabled, an init container connects using the same Secret as the application and applies GORM schema changes before the backend starts. PostgreSQL must be reachable from the pod, and the database user must have schema migration privileges.
 
-Rolling updates can start more than one migration init container. GORM migrations used by this application are idempotent, but production database permissions and lock timeouts should still be chosen with concurrent startup in mind.
+Both plain PostgreSQL and TimescaleDB are supported. Fresh TimescaleDB installs create `web_metrics` with the composite primary key `(id, timestamp)`, convert it into a hypertable, and create the `web_metrics_hourly` real-time continuous aggregate. Plain PostgreSQL and legacy v0.3.0 tables keep operating with raw queries without altering existing primary keys.
+
+Rolling updates can start more than one migration init container. Migrations are idempotent and serialized with a PostgreSQL transaction-scoped advisory lock (`pg_advisory_xact_lock`).
 
 ## Metrics and logs
 
@@ -138,7 +140,7 @@ mcp:
 
 If you previously configured MCP through `backend.extraEnv`, remove the `MCP_ENABLED`, `MCP_ALLOWED_SITES` and `MCP_TOKEN` entries when switching to this block. Helm rejects duplicate configuration. With the chart switch off, legacy environment variables still work.
 
-The backend serves Streamable HTTP at `/mcp` on its existing port. The path is independent of `backend.env.prefix`. Keep it off public ingress routes. Check for catch-all routes to the backend and for public access to the Service itself. The chart's default API path does not include MCP. For VPN access, use an internal HTTPS ingress with an exact `/mcp` route to the backend, or forward the Service over your Kubernetes connection. For the sample release and namespace above, run
+The backend serves Streamable HTTP at `/mcp` on its existing port and exposes 8 read-only analytics tools (`list_sites`, `traffic_summary`, `compare_periods`, `traffic_series`, `top_pages`, `active_sessions`, `traffic_insights`, `weekly_summary`). The path is independent of `backend.env.prefix`. Keep it off public ingress routes. Check for catch-all routes to the backend and for public access to the Service itself. The chart's default API path does not include MCP. For VPN access, use an internal HTTPS ingress with an exact `/mcp` route to the backend, or forward the Service over your Kubernetes connection. For the sample release and namespace above, run
 
 ```sh
 kubectl -n web-statistics port-forward --address 127.0.0.1 service/web-statistics-backend 13001:3001

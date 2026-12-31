@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"statistics/database"
+	"statistics/statistics"
 
 	"github.com/gin-gonic/gin"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -148,7 +149,7 @@ func TestMCPDiscoveryAndGuards(t *testing.T) {
 		names = append(names, tool.Name)
 	}
 	slices.Sort(names)
-	if strings.Join(names, ",") != "active_sessions,compare_periods,list_sites,top_pages,traffic_series,traffic_summary" {
+	if strings.Join(names, ",") != "active_sessions,compare_periods,list_sites,top_pages,traffic_insights,traffic_series,traffic_summary,weekly_summary" {
 		t.Fatal(names)
 	}
 	if got := fmt.Sprint(callTool(t, s, "list_sites", map[string]any{})["sites"]); got != "[a.hu shop.hu]" {
@@ -159,6 +160,8 @@ func TestMCPDiscoveryAndGuards(t *testing.T) {
 		args map[string]any
 	}{
 		{"active_sessions", map[string]any{"site": ""}},
+		{"traffic_insights", map[string]any{"site": "b.hu"}},
+		{"weekly_summary", map[string]any{"site": "b.hu"}},
 		{"top_pages", map[string]any{"site": "b.hu"}},
 		{"traffic_series", map[string]any{"site": "b.hu"}},
 		{"compare_periods", map[string]any{"site": "b.hu"}},
@@ -183,9 +186,7 @@ func TestMCPDiscoveryAndGuards(t *testing.T) {
 }
 
 func TestMCPAnalytics(t *testing.T) {
-	old := database.Session
-	database.Session = metricsFixture(t)
-	t.Cleanup(func() { database.Session = old })
+	useMetricsFixture(t)
 	s := connectMCP(t)
 	args := map[string]any{"site": "a.hu", "from": "2020-01-02T01:00:00+01:00", "to": "2020-01-03T00:00:00Z"}
 	summary := callTool(t, s, "traffic_summary", args)
@@ -221,5 +222,37 @@ func TestMCPAnalytics(t *testing.T) {
 	res, err := s.CallTool(t.Context(), &mcp.CallToolParams{Name: "traffic_summary", Arguments: map[string]any{"site": "a.hu"}})
 	if err != nil || !res.IsError || len(res.Content) != 1 || res.Content[0].(*mcp.TextContent).Text != "analytics query failed" {
 		t.Fatalf("database error: %v %v", res, err)
+	}
+}
+
+func TestMCPWeeklyInsights(t *testing.T) {
+	useMetricsFixture(t)
+	week := statistics.CompletedWeek("shop.hu", time.Now())
+	if err := database.Session.Exec(`INSERT INTO pg_temp.web_metrics (site,session_id,page,timestamp) VALUES
+ ('shop.hu','private','/prev',?),
+ ('shop.hu','private',?,?),
+ ('shop.hu','private','/final#secret',?),
+ ('shop.hu','private2','/new',?),
+ ('b.hu','other','/other',?),
+ ('shop.hu','next','/boundary',?)`,
+		week.From.Add(-time.Hour), "/new?secret", week.From, week.From.Add(time.Minute), week.To.Add(-time.Second), week.From, week.To).Error; err != nil {
+		t.Fatal(err)
+	}
+	s := connectMCP(t)
+	report := callTool(t, s, "weekly_summary", map[string]any{"site": "shop.hu"})
+	if report["current"].(map[string]any)["sessions"] != 2.0 || report["change"].(map[string]any)["requests"] != 2.0 ||
+		len(report["highlights"].([]any)) == 0 || len(report["possibleExplanations"].([]any)) == 0 ||
+		report["gains"].([]any)[0].(map[string]any)["page"] != "/new" || report["losses"].([]any)[0].(map[string]any)["page"] != "/prev" {
+		t.Fatal(report)
+	}
+	details := callTool(t, s, "traffic_insights", map[string]any{"site": "shop.hu", "from": week.From.Format(time.RFC3339), "to": week.To.Format(time.RFC3339)})
+	if len(details["journeys"].([]any)) != 3 || len(details["heatmap"].([]any)) != 7 {
+		t.Fatal(details)
+	}
+	data, _ := json.Marshal([]any{report, details})
+	for _, s := range []string{"private", "secret", "/other", "/boundary"} {
+		if strings.Contains(string(data), s) {
+			t.Fatalf("unexpected %q in result", s)
+		}
 	}
 }

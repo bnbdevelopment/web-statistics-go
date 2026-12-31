@@ -3,6 +3,7 @@
   "version": "0.4.0",
   "private": true,
   "scripts": {
+    "test": "TZ=Europe/Budapest node --test tests/*.test.mjs",
     "dev": "next dev --turbopack -p 3000",
     "build": "next build --turbopack",
     "start": "next start",

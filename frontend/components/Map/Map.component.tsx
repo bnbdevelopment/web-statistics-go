@@ -1,11 +1,10 @@
 "use client";
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo } from "react";
 import dynamic from "next/dynamic";
 import "leaflet/dist/leaflet.css";
 import type * as Leaflet from "leaflet";
-import { formatLocalDate } from "@/utils/date";
 
-interface LocationData {
+export interface LocationData {
   City: string;
   Latitude: number;
   Longitude: number;
@@ -22,15 +21,6 @@ const MapContent = dynamic(
       }
     }
 
-    delete (L.Icon.Default.prototype as any)._getIconUrl;
-    L.Icon.Default.mergeOptions({
-      iconRetinaUrl:
-        "https://unpkg.com/leaflet@1.7.1/dist/images/marker-icon-2x.png",
-      iconUrl: "https://unpkg.com/leaflet@1.7.1/dist/images/marker-icon.png",
-      shadowUrl:
-        "https://unpkg.com/leaflet@1.7.1/dist/images/marker-shadow.png",
-    });
-
     const HeatmapLayer = ({
       points,
     }: {
@@ -41,7 +31,7 @@ const MapContent = dynamic(
       useEffect(() => {
         if (!points.length) return;
 
-        const L = (window as any).L;
+        const L = (window as Window & { L?: typeof Leaflet }).L;
         if (!L || !L.heatLayer) {
           console.error("L.heatLayer is not available");
           return;
@@ -74,12 +64,12 @@ const MapContent = dynamic(
     const ClientMap = ({ locations }: { locations: LocationData[] }) => {
       const heatmapPoints = useMemo(() => {
         if (!locations.length) return [];
-        const maxUsers = Math.max(...locations.map((l) => l.UserCount), 1);
+        const maxSessions = Math.max(...locations.map((l) => l.UserCount), 1);
 
         return locations.map((l) => {
           const normalizedIntensity =
-            Math.log(l.UserCount + 1) / Math.log(maxUsers + 1);
-          const boostedIntensity = Math.min(normalizedIntensity * 1.5, 1); // 50% erősítés
+            Math.log(l.UserCount + 1) / Math.log(maxSessions + 1);
+          const boostedIntensity = Math.min(normalizedIntensity * 1.5, 1);
 
           return [l.Latitude, l.Longitude, boostedIntensity] as [
             number,
@@ -93,7 +83,7 @@ const MapContent = dynamic(
         <MapContainer
           center={[47.1625, 19.5033]}
           zoom={7}
-          style={{ height: "100%", width: "100%", minHeight: "500px" }}
+          style={{ height: "clamp(300px, 50vh, 460px)", width: "100%", minHeight: 300 }}
         >
           <TileLayer
             attribution="&copy; OpenStreetMap contributors"
@@ -111,9 +101,9 @@ const MapContent = dynamic(
     loading: () => (
       <div
         style={{
-          height: 500,
+          height: "clamp(300px, 50vh, 460px)",
           width: "100%",
-          minHeight: 500,
+          minHeight: 300,
           display: "flex",
           alignItems: "center",
           justifyContent: "center",
@@ -125,68 +115,9 @@ const MapContent = dynamic(
   },
 );
 
-const MapComponent = ({
-  from,
-  to,
-  site,
-}: {
-  from: any;
-  to: any;
-  site: string;
-}) => {
-  const [locations, setLocations] = useState<LocationData[]>([]);
-  const [mounted, setMounted] = useState(false);
-
-  useEffect(() => {
-    setMounted(true);
-  }, []);
-
-  useEffect(() => {
-    if (typeof window === "undefined" || !mounted) return;
-
-    const fetchLocations = async () => {
-      try {
-        const params = new URLSearchParams();
-        if (site) params.set("site", site);
-        if (from) params.set("from", formatLocalDate(from));
-        if (to) params.set("to", formatLocalDate(to));
-
-        const res = await fetch(`/api/v1/get-locations?${params.toString()}`, {
-          method: "GET",
-          headers: { "Content-Type": "application/json" },
-        });
-
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-
-        const data = await res.json();
-        setLocations(data.locations ?? []);
-      } catch (err) {
-        console.error("Location fetch error:", err);
-      }
-    };
-
-    fetchLocations();
-  }, [mounted, from, to, site]);
-
-  if (!mounted) {
-    return (
-      <div
-        style={{
-          height: 500,
-          width: "100%",
-          minHeight: 500,
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "center",
-        }}
-      >
-        <p>Térkép betöltése…</p>
-      </div>
-    );
-  }
-
+const MapComponent = ({ locations }: { locations: LocationData[] }) => {
   return (
-    <div style={{ height: 500, width: "100%", minHeight: 500, minWidth: 0 }}>
+    <div style={{ height: "clamp(300px, 50vh, 460px)", width: "100%", minHeight: 300, minWidth: 0 }}>
       <MapContent locations={locations} />
     </div>
   );

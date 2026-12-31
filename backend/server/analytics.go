@@ -14,7 +14,7 @@ import (
 func getFunnelStats(c *gin.Context) {
 	start, end, err := parseDateRange(c.Query("from"), c.Query("to"), 7)
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid date format"})
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid date range"})
 		return
 	}
 	site := getSiteParam(c)
@@ -28,14 +28,18 @@ func getFunnelStats(c *gin.Context) {
 			}
 		}
 	}
-	result := statistics.GetFunnelStats(site, start, end, customSteps...)
+	result, err := statistics.GetFunnelStats(site, start, end, customSteps...)
+	if err != nil {
+		c.AbortWithStatus(http.StatusInternalServerError)
+		return
+	}
 	c.JSON(http.StatusOK, result)
 }
 
 func getEngagement(c *gin.Context) {
 	start, end, err := parseDateRange(c.Query("from"), c.Query("to"), 7)
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid date format"})
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid date range"})
 		return
 	}
 	site := getSiteParam(c)
@@ -55,7 +59,7 @@ func getEngagement(c *gin.Context) {
 func getGeoTemporal(c *gin.Context) {
 	start, end, err := parseDateRange(c.Query("from"), c.Query("to"), 2)
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid date format"})
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid date range"})
 		return
 	}
 	site := getSiteParam(c)
@@ -71,33 +75,30 @@ func getGeoTemporal(c *gin.Context) {
 func getAlerts(c *gin.Context) {
 	start, end, err := parseDateRange(c.Query("from"), c.Query("to"), 7)
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid date format"})
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid date range"})
 		return
 	}
 	site := getSiteParam(c)
-	archetypes, archErr := analysis.GetArchetypes(site, start, end)
-	if archErr != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": archErr.Error()})
+	current, err := analysis.GetSessionFeatures(site, start, end)
+	if err != nil {
+		log.Println("Current alert period query error", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to load alerts"})
 		return
 	}
-	currentSessions, errSessions := analysis.GetSessionFeatures(site, start, end)
-	if errSessions != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": errSessions.Error()})
+	prevStart, prevEnd := statistics.PreviousPeriod(start, end)
+	previous, err := analysis.GetSessionFeatures(site, prevStart, prevEnd)
+	if err != nil {
+		log.Println("Previous alert period query error", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to load alerts"})
 		return
 	}
-	prevStart := start.AddDate(0, 0, -7)
-	prevSessions, _ := analysis.GetSessionFeatures(site, prevStart, start)
-	currentEng := analysis.GetEngagementInsights(currentSessions)
-	prevEng := analysis.GetEngagementInsights(prevSessions)
-	bounce := statistics.GetBounceRate(start, end, site)
-	alerts := analysis.GenerateAlerts(archetypes, currentEng.Average, prevEng.Average, bounce)
-	c.JSON(http.StatusOK, alerts)
+	c.JSON(http.StatusOK, analysis.SessionAlerts(current, previous))
 }
 
 func getLandingPages(c *gin.Context) {
 	start, end, err := parseDateRange(c.Query("from"), c.Query("to"), 7)
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid date format"})
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid date range"})
 		return
 	}
 	site := getSiteParam(c)
@@ -113,7 +114,7 @@ func getLandingPages(c *gin.Context) {
 func getExitPages(c *gin.Context) {
 	start, end, err := parseDateRange(c.Query("from"), c.Query("to"), 7)
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid date format"})
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid date range"})
 		return
 	}
 	site := getSiteParam(c)

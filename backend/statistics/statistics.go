@@ -1,6 +1,7 @@
 package statistics
 
 import (
+	"context"
 	"fmt"
 	"math"
 	"net/http"
@@ -15,106 +16,45 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-func GetUsers(t1 time.Time, t2 time.Time, site string) int {
-	var results int
-
-	if site == "" {
-		query := `SELECT COUNT (*) from (SELECT session_id FROM "web_metrics" WHERE "timestamp" >= ? AND "timestamp" <= ? GROUP BY session_id) as lamdba;`
-		database.Session.Raw(query, t1, t2).Scan(&results)
-	}
-	if site != "" {
-		query := `SELECT COUNT (*) from (SELECT session_id FROM "web_metrics" WHERE "timestamp" >= ? AND "timestamp" <= ? AND site = ? GROUP BY session_id) as lamdba;`
-		database.Session.Raw(query, t1, t2, site).Scan(&results)
-	}
-
-	return results
+func GetUsers(start, end time.Time, site string) int {
+	window := Window{Site: site, From: start, To: end}
+	count, _ := window.Sessions(context.Background(), database.Session)
+	return int(count)
 }
 
-func GetLocations(t1 time.Time, t2 time.Time, site string) []structs.LocationQueryResult {
+func GetLocations(start, end time.Time, site string) ([]structs.LocationQueryResult, error) {
 	var results []structs.LocationQueryResult
-	if site == "" {
-		query := `SELECT city, latitude, longitude, COUNT(DISTINCT session_id) as user_count FROM "web_metrics" WHERE "timestamp" >= ? AND "timestamp" <= ? AND city != '' GROUP BY city, latitude, longitude`
-		database.Session.Raw(query, t1, t2).Scan(&results)
-	} else {
-		query := `SELECT city, latitude, longitude, COUNT(DISTINCT session_id) as user_count FROM "web_metrics" WHERE "timestamp" >= ? AND "timestamp" <= ? AND site = ? AND city != '' GROUP BY city, latitude, longitude`
-		database.Session.Raw(query, t1, t2, site).Scan(&results)
-	}
-	return results
+	window := Window{Site: site, From: start, To: end}
+	err := window.metrics(context.Background(), database.Session).
+		Select("city, latitude, longitude, COUNT(DISTINCT (site,session_id)) AS user_count").
+		Where("city != ''").Group("city, latitude, longitude").Scan(&results).Error
+	return results, err
 }
 
 func ActiveUsers(page string) int64 {
 	now := time.Now()
-	fiveMinutesAgo := now.Add(-5 * time.Minute)
-
-	var count int64
-
-	if page == "" {
-		if err := database.Session.
-			Model(&structs.WebMetric{}).
-			Where("timestamp >= ? AND timestamp <= ?", fiveMinutesAgo, now).
-			Distinct("session_id").
-			Count(&count).Error; err != nil {
-			return 0
-		}
-	} else {
-		if err := database.Session.
-			Model(&structs.WebMetric{}).
-			Where("timestamp >= ? AND timestamp <= ? AND site = ?", fiveMinutesAgo, now, page).
-			Distinct("session_id").
-			Count(&count).Error; err != nil {
-			return 0
-		}
-
-	}
+	window := Window{Site: page, From: now.Add(-5 * time.Minute), To: now}
+	count, _ := window.Sessions(context.Background(), database.Session)
 	return count
 }
 
-func TimeOnSite(page string, start time.Time, end time.Time) float64 {
-	var result structs.AvgTimeResponse // Using structs.AvgTimeResponse here
-	if page == "" {
-		query := `
-			WITH diffs AS (
-			SELECT
-				session_id,
-				EXTRACT(EPOCH FROM (timestamp - lag(timestamp) OVER (PARTITION BY session_id ORDER BY timestamp))) / 60.0 AS minutes_diff
-			FROM web_metrics
-			WHERE timestamp >= ? AND timestamp <= ?
-		), session_times AS (
-			SELECT
-				session_id,
-				SUM(CASE WHEN minutes_diff IS NOT NULL AND minutes_diff <= 5 THEN minutes_diff ELSE 0 END) AS total_time
-			FROM diffs
-			GROUP BY session_id
-		)
-		SELECT COALESCE(AVG(total_time), 0) AS avg_time_spent FROM session_times;
-		`
+func TimeOnSite(site string, start, end time.Time) float64 {
+	minutes, _ := (Window{site, start, end}).minutes(context.Background())
+	return minutes
+}
 
-		if err := database.Session.Raw(query, start, end).Scan(&result).Error; err != nil {
-			return 0.0
-		}
-	} else {
-		query := `
-			WITH diffs AS (
-			SELECT
-				session_id,
-				EXTRACT(EPOCH FROM (timestamp - lag(timestamp) OVER (PARTITION BY session_id ORDER BY timestamp))) / 60.0 AS minutes_diff
-			FROM web_metrics
-			WHERE timestamp >= ? AND timestamp <= ? AND site = ?
-		), session_times AS (
-			SELECT
-				session_id,
-				SUM(CASE WHEN minutes_diff IS NOT NULL AND minutes_diff <= 5 THEN minutes_diff ELSE 0 END) AS total_time
-			FROM diffs
-			GROUP BY session_id
-		)
-		SELECT COALESCE(AVG(total_time), 0) AS avg_time_spent FROM session_times;
-		`
-		if err := database.Session.Raw(query, start, end, page).Scan(&result).Error; err != nil {
-			return 0.0
-		}
-	}
-
-	return result.AvgTimeSpent
+func (w Window) minutes(ctx context.Context) (float64, error) {
+	var result float64
+	events := w.metrics(ctx, database.Session).Select(`
+ site,session_id, EXTRACT(EPOCH FROM (timestamp - lag(timestamp) OVER (
+   PARTITION BY site, session_id ORDER BY timestamp))) / 60.0 AS minutes_diff`)
+	err := database.Session.WithContext(ctx).Raw(`
+  WITH session_times AS (
+   SELECT SUM(CASE WHEN minutes_diff <= 5 THEN minutes_diff ELSE 0 END) AS minutes
+   FROM (?) AS diffs GROUP BY site, session_id
+  )
+  SELECT COALESCE(AVG(minutes), 0) FROM session_times`, events).Scan(&result).Error
+	return result, err
 }
 
 type SiteTraffic struct {
@@ -129,34 +69,21 @@ func siteParam(c *gin.Context) string {
 	return c.Query("page")
 }
 
+func dashboardWindow(c *gin.Context) (Window, bool) {
+	start, end, err := ParsePeriod(c.Query("from"), c.Query("to"), 1)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid date range"})
+		return Window{}, false
+	}
+	return Window{Site: siteParam(c), From: start, To: end}, true
+}
+
 func GetUsersByPages(c *gin.Context) {
-	startStr := c.Query("from")
-	endStr := c.Query("to")
-	site := siteParam(c)
-
-	end := time.Now()
-	if endStr != "" {
-		t, err := time.Parse("2006-01-02", endStr)
-		if err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid end date format"})
-			return
-		}
-		end = t
+	window, ok := dashboardWindow(c)
+	if !ok {
+		return
 	}
-
-	// default start date = 24h before end
-	start := end.Add(-24 * time.Hour)
-	if startStr != "" {
-		t, err := time.Parse("2006-01-02", startStr)
-		if err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid start date format"})
-			return
-		}
-		start = t
-	}
-
-	window := Window{Site: site, From: start, To: end}
-	results, err := pageCounts(window.metrics(c.Request.Context(), database.Session, true))
+	results, err := pageCounts(window.metrics(c.Request.Context(), database.Session))
 	if err != nil {
 		c.AbortWithStatus(http.StatusInternalServerError)
 		return
@@ -180,43 +107,20 @@ type Traffic struct {
 }
 
 func GetTrafficStats(c *gin.Context) {
-	startStr := c.Query("from")
-	endStr := c.Query("to")
-	intervalsStr := c.DefaultQuery("intervals", "10")
-	site := siteParam(c)
-	layout := "2006-01-02"
-	// default: last 24h
-	end := time.Now()
-	if endStr != "" {
-		t, err := time.Parse(layout, endStr)
-		if err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid end date format"})
-			return
-		}
-		end = t
+	window, ok := dashboardWindow(c)
+	if !ok {
+		return
 	}
-
-	start := end.Add(-24 * time.Hour)
-	if startStr != "" {
-		t, err := time.Parse(layout, startStr)
-		if err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid start date format"})
-			return
-		}
-		start = t
-	}
-
-	intervals, err := strconv.Atoi(intervalsStr)
+	intervals, err := strconv.Atoi(c.DefaultQuery("intervals", "10"))
 	if err != nil || intervals <= 0 {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Intervals must be greater than 0"})
 		return
 	}
 
-	if intervals > 10000 || end.Sub(start).Microseconds() < int64(intervals) {
+	if intervals > 10000 || window.To.Sub(window.From).Microseconds() < int64(intervals) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid time range or interval count"})
 		return
 	}
-	window := Window{Site: site, From: start, To: end}
 	stats, err := window.Series(c.Request.Context(), database.Session, intervals)
 	if err != nil {
 		c.AbortWithStatus(http.StatusInternalServerError)
@@ -230,11 +134,18 @@ type ActiveUsersResponse struct {
 }
 
 func GetActiveUsers(c *gin.Context) {
-
-	page := siteParam(c)
-
-	count := ActiveUsers(page)
-
+	window, ok := dashboardWindow(c)
+	if !ok {
+		return
+	}
+	if c.Query("from") == "" {
+		window.From = window.To.Add(-5 * time.Minute)
+	}
+	count, err := window.Sessions(c.Request.Context(), database.Session)
+	if err != nil {
+		c.AbortWithStatus(http.StatusInternalServerError)
+		return
+	}
 	c.JSON(http.StatusOK, ActiveUsersResponse{Count: int(count)})
 }
 
@@ -243,7 +154,7 @@ type AvgTimeResponse struct {
 }
 
 // GetFunnelStats aggregates how many unique sessions touch each funnel step in order.
-func GetFunnelStats(site string, from, to time.Time, customSteps ...string) structs.FunnelResponse {
+func GetFunnelStats(site string, from, to time.Time, customSteps ...string) (structs.FunnelResponse, error) {
 	var stepDefinitions []config.FunnelStep
 	for _, s := range customSteps {
 		s = strings.TrimSpace(s)
@@ -258,15 +169,19 @@ func GetFunnelStats(site string, from, to time.Time, customSteps ...string) stru
 		stepDefinitions = config.GetFunnelSteps(site)
 	}
 	if len(stepDefinitions) == 0 {
-		return structs.FunnelResponse{Steps: []structs.FunnelStepStat{}}
+		return structs.FunnelResponse{Steps: []structs.FunnelStepStat{}}, nil
 	}
 
 	sessionFeatures, err := analysis.GetSessionFeatures(site, from, to)
-	if err != nil || len(sessionFeatures) == 0 {
-		return structs.FunnelResponse{Steps: []structs.FunnelStepStat{}}
+	if err != nil {
+		return structs.FunnelResponse{}, err
+	}
+	if len(sessionFeatures) == 0 {
+		return structs.FunnelResponse{Steps: []structs.FunnelStepStat{}}, nil
 	}
 
-	sessionResults := make(map[string][]bool)
+	counts := make([]int, len(stepDefinitions))
+	firstStepSessions := 0
 	for _, feature := range sessionFeatures {
 		reached := make([]bool, len(stepDefinitions))
 		cursor := 0
@@ -294,12 +209,7 @@ func GetFunnelStats(site string, from, to time.Time, customSteps ...string) stru
 				break
 			}
 		}
-		sessionResults[feature.SessionID] = reached
-	}
 
-	counts := make([]int, len(stepDefinitions))
-	firstStepSessions := 0
-	for _, reached := range sessionResults {
 		if len(reached) == 0 || !reached[0] {
 			continue
 		}
@@ -314,7 +224,7 @@ func GetFunnelStats(site string, from, to time.Time, customSteps ...string) stru
 	}
 
 	if firstStepSessions == 0 {
-		return structs.FunnelResponse{Steps: []structs.FunnelStepStat{}}
+		return structs.FunnelResponse{Steps: []structs.FunnelStepStat{}}, nil
 	}
 
 	var stepsStats []structs.FunnelStepStat
@@ -344,118 +254,68 @@ func GetFunnelStats(site string, from, to time.Time, customSteps ...string) stru
 		Steps:         stepsStats,
 		FirstStepSize: firstStepSessions,
 		Overall:       overall,
-	}
+	}, nil
 }
 
 func GetTimeOnTheSite(c *gin.Context) {
-	startStr := c.Query("from")
-	endStr := c.Query("to")
-	page := siteParam(c)
-	layout := "2006-01-02"
-
-	end := time.Now()
-	if endStr != "" {
-		t, err := time.Parse(layout, endStr)
-		if err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid end date format"})
-			return
-		}
-		end = t
+	window, ok := dashboardWindow(c)
+	if !ok {
+		return
 	}
-
-	start := end.Add(-24 * time.Hour)
-	if startStr != "" {
-		t, err := time.Parse(layout, startStr)
-		if err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid start date format"})
-			return
-		}
-		start = t
+	result, err := window.minutes(c.Request.Context())
+	if err != nil {
+		c.AbortWithStatus(http.StatusInternalServerError)
+		return
 	}
-
-	result := TimeOnSite(page, start, end)
-
-	response := AvgTimeResponse{AvgTimeSpent: result}
-
-	c.JSON(http.StatusOK, response)
+	c.JSON(http.StatusOK, AvgTimeResponse{AvgTimeSpent: result})
 }
 
 func GetBounceRate(start, end time.Time, site string) float64 {
-	type bounceResult struct {
-		TotalSessions   int64 `gorm:"column:total_sessions"`
-		BouncedSessions int64 `gorm:"column:bounced_sessions"`
-	}
-
-	var res bounceResult
-	var query string
-	if site == "" {
-		query = `
-			SELECT 
-				COUNT(*) AS total_sessions,
-				COUNT(CASE WHEN page_count = 1 THEN 1 END) AS bounced_sessions
-			FROM (
-				SELECT session_id, COUNT(*) AS page_count
-				FROM web_metrics
-				WHERE timestamp >= ? AND timestamp <= ?
-				GROUP BY session_id
-			) s;
-		`
-		database.Session.Raw(query, start, end).Scan(&res)
-	} else {
-		query = `
-			SELECT 
-				COUNT(*) AS total_sessions,
-				COUNT(CASE WHEN page_count = 1 THEN 1 END) AS bounced_sessions
-			FROM (
-				SELECT session_id, COUNT(*) AS page_count
-				FROM web_metrics
-				WHERE timestamp >= ? AND timestamp <= ? AND site = ?
-				GROUP BY session_id
-			) s;
-		`
-		database.Session.Raw(query, start, end, site).Scan(&res)
-	}
-
-	if res.TotalSessions == 0 {
-		return 0.0
-	}
-
-	return math.Round((float64(res.BouncedSessions)/float64(res.TotalSessions)*100.0)*10) / 10
+	rate, _ := (Window{site, start, end}).BounceRate(context.Background())
+	return rate
 }
 
-func GetCohortData(start, end time.Time, site string, numberOfWeeks int) []structs.CohortData {
+func (w Window) BounceRate(ctx context.Context) (float64, error) {
+	summary, err := w.summary(ctx, database.Session, 1)
+	if err != nil || summary.BounceRate == nil {
+		return 0, err
+	}
+	return *summary.BounceRate, nil
+}
+
+func GetCohortData(start, end time.Time, site string, numberOfWeeks int) ([]structs.CohortData, error) {
 	var results []structs.CohortRow
 
 	query := `
         WITH user_first_visit AS (
             SELECT
-                session_id,
-                DATE_TRUNC('week', MIN(timestamp)) AS cohort_week
+                site, session_id,
+                DATE_TRUNC('week', MIN(timestamp) AT TIME ZONE 'Europe/Budapest') AS cohort_week
             FROM
                 web_metrics
             WHERE
-                site LIKE ? AND timestamp >= ? AND timestamp <= ?
+                (? = '' OR site = ?) AND timestamp >= ? AND timestamp < ?
             GROUP BY
-                session_id
+                site, session_id
         ),
         weekly_activity AS (
             SELECT DISTINCT
-                session_id,
-                DATE_TRUNC('week', timestamp) AS activity_week
+                site, session_id,
+                DATE_TRUNC('week', timestamp AT TIME ZONE 'Europe/Budapest') AS activity_week
             FROM
                 web_metrics
             WHERE
-                site LIKE ? AND timestamp >= ? AND timestamp <= ?
+                (? = '' OR site = ?) AND timestamp >= ? AND timestamp < ?
         ),
         cohort_activity AS (
             SELECT
                 ufv.cohort_week,
                 TRUNC(EXTRACT(EPOCH FROM (wa.activity_week - ufv.cohort_week)) / (7 * 24 * 60 * 60)) AS week_number,
-                COUNT(DISTINCT ufv.session_id) as user_count
+                COUNT(DISTINCT (ufv.site,ufv.session_id)) as user_count
             FROM
                 user_first_visit ufv
             JOIN
-                weekly_activity wa ON ufv.session_id = wa.session_id
+                weekly_activity wa ON ufv.site=wa.site AND ufv.session_id = wa.session_id
             GROUP BY
                 ufv.cohort_week,
                 week_number
@@ -470,13 +330,8 @@ func GetCohortData(start, end time.Time, site string, numberOfWeeks int) []struc
             cohort_week DESC, week_number ASC
     `
 
-	if site == "" {
-		site = "%"
-	}
-
-	if err := database.Session.Raw(query, site, start, end, site, start, end).Scan(&results).Error; err != nil {
-		// Handle error
-		return nil
+	if err := database.Session.Raw(query, site, site, start, end, site, site, start, end).Scan(&results).Error; err != nil {
+		return nil, err
 	}
 
 	// Process the raw results into the final format
@@ -511,22 +366,22 @@ func GetCohortData(start, end time.Time, site string, numberOfWeeks int) []struc
 		})
 	}
 
-	return cohortData
+	return cohortData, nil
 }
 
-func GetAverageJourney(start, end time.Time, site, startPageFilter, endPageFilter string) structs.SankeyData {
+func GetAverageJourney(start, end time.Time, site, startPageFilter, endPageFilter string) (structs.SankeyData, error) {
 	var flows []structs.FlowResult
 
 	query := `
         WITH page_flows AS (
             SELECT
                 page AS source_page,
-                LEAD(page, 1) OVER (PARTITION BY session_id ORDER BY timestamp) AS target_page
+                LEAD(page, 1) OVER (PARTITION BY site, session_id ORDER BY timestamp, id) AS target_page
             FROM
                 web_metrics
             WHERE
-                timestamp >= ? AND timestamp <= ?
-                AND site LIKE ?
+                timestamp >= ? AND timestamp < ?
+                AND (? = '' OR site = ?)
         )
         SELECT
             source_page,
@@ -537,10 +392,7 @@ func GetAverageJourney(start, end time.Time, site, startPageFilter, endPageFilte
         WHERE
             target_page IS NOT NULL AND source_page != target_page
     `
-	if site == "" {
-		site = "%"
-	}
-	queryParams := []interface{}{start, end, site}
+	queryParams := []interface{}{start, end, site, site}
 
 	if startPageFilter != "" && startPageFilter != "%" {
 		query += ` AND source_page = ?`
@@ -559,7 +411,9 @@ func GetAverageJourney(start, end time.Time, site, startPageFilter, endPageFilte
             flow_count DESC
     `
 
-	database.Session.Raw(query, queryParams...).Scan(&flows)
+	if err := database.Session.Raw(query, queryParams...).Scan(&flows).Error; err != nil {
+		return structs.SankeyData{}, err
+	}
 
 	// Process flows into Sankey data
 	nodeMap := make(map[string]int)
@@ -588,22 +442,15 @@ func GetAverageJourney(start, end time.Time, site, startPageFilter, endPageFilte
 	return structs.SankeyData{
 		Nodes: nodes,
 		Links: links,
-	}
+	}, nil
 }
 
 // GetAllUniquePages retrieves all unique page URLs within a given time range and site filter.
 func GetAllUniquePages(site string, from, to time.Time) ([]string, error) {
 	var pages []string
 
-	query := database.Session.
-		Model(&structs.WebMetric{}).
-		Select("DISTINCT page").
-		Where("timestamp >= ? AND timestamp <= ?", from, to)
-
-	if site != "" {
-		query = query.Where("site = ?", site)
-	}
-
+	window := Window{Site: site, From: from, To: to}
+	query := window.metrics(context.Background(), database.Session).Select("DISTINCT page")
 	err := query.Order("page ASC").Pluck("page", &pages).Error
 	if err != nil {
 		return nil, fmt.Errorf("failed to get unique pages: %w", err)
@@ -626,11 +473,11 @@ func GetLandingPages(site string, from, to time.Time, limit int) ([]structs.Land
 			WITH session_landing AS (
 				SELECT 
 					session_id,
-					(ARRAY_AGG(page ORDER BY timestamp ASC))[1] AS landing_page,
+					(ARRAY_AGG(page ORDER BY timestamp ASC,id ASC))[1] AS landing_page,
 					COUNT(*) AS total_views
 				FROM web_metrics
-				WHERE timestamp >= ? AND timestamp <= ?
-				GROUP BY session_id
+				WHERE timestamp >= ? AND timestamp < ?
+				GROUP BY site, session_id
 			)
 			SELECT 
 				landing_page AS page,
@@ -649,11 +496,11 @@ func GetLandingPages(site string, from, to time.Time, limit int) ([]structs.Land
 			WITH session_landing AS (
 				SELECT 
 					session_id,
-					(ARRAY_AGG(page ORDER BY timestamp ASC))[1] AS landing_page,
+					(ARRAY_AGG(page ORDER BY timestamp ASC,id ASC))[1] AS landing_page,
 					COUNT(*) AS total_views
 				FROM web_metrics
-				WHERE timestamp >= ? AND timestamp <= ? AND site = ?
-				GROUP BY session_id
+				WHERE timestamp >= ? AND timestamp < ? AND site = ?
+				GROUP BY site, session_id
 			)
 			SELECT 
 				landing_page AS page,
@@ -689,10 +536,10 @@ func GetExitPages(site string, from, to time.Time, limit int) ([]structs.ExitPag
 			WITH session_exit AS (
 				SELECT 
 					session_id,
-					(ARRAY_AGG(page ORDER BY timestamp DESC))[1] AS exit_page
+					(ARRAY_AGG(page ORDER BY timestamp DESC,id DESC))[1] AS exit_page
 				FROM web_metrics
-				WHERE timestamp >= ? AND timestamp <= ?
-				GROUP BY session_id
+				WHERE timestamp >= ? AND timestamp < ?
+				GROUP BY site, session_id
 			),
 			total_count AS (
 				SELECT COUNT(*) AS total_sessions FROM session_exit
@@ -713,10 +560,10 @@ func GetExitPages(site string, from, to time.Time, limit int) ([]structs.ExitPag
 			WITH session_exit AS (
 				SELECT 
 					session_id,
-					(ARRAY_AGG(page ORDER BY timestamp DESC))[1] AS exit_page
+					(ARRAY_AGG(page ORDER BY timestamp DESC,id DESC))[1] AS exit_page
 				FROM web_metrics
-				WHERE timestamp >= ? AND timestamp <= ? AND site = ?
-				GROUP BY session_id
+				WHERE timestamp >= ? AND timestamp < ? AND site = ?
+				GROUP BY site, session_id
 			),
 			total_count AS (
 				SELECT COUNT(*) AS total_sessions FROM session_exit

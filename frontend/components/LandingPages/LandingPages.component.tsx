@@ -1,9 +1,9 @@
 "use client";
-import React, { useEffect, useState } from "react";
-import { Card, Col, Row, Table, Tag, Typography, Progress, Spin, Alert, Button, Empty } from "antd";
+import { Card, Col, Row, Table, Typography, Progress, Button, Empty } from "antd";
 import type { TableProps } from "antd";
 import { DownloadOutlined, LoginOutlined, LogoutOutlined } from "@ant-design/icons";
-import { formatLocalDate } from "@/utils/date";
+import { formatInt, formatPercent } from "@/utils/format";
+import { LoadState, useList } from "../useApi";
 
 const { Text } = Typography;
 
@@ -21,39 +21,41 @@ interface ExitPageStat {
 }
 
 interface Props {
-  site: string;
-  from: Date | null;
-  to: Date | null;
+  query: string;
 }
 
 const landingColumns: TableProps<LandingPageStat>["columns"] = [
   {
-    title: "Belépési oldal (Landing)",
+    title: "Belépési oldal",
     dataIndex: "page",
     key: "page",
     render: (text: string) => <Text strong>{text || "/"}</Text>,
   },
   {
-    title: "Munkamenetek",
+    title: "Egyedi munkamenetek",
     dataIndex: "sessions",
     key: "sessions",
+    align: "right",
+    render: (val: number) => formatInt(val),
     sorter: (a, b) => a.sessions - b.sessions,
   },
   {
     title: "Visszafordult",
     dataIndex: "bounces",
     key: "bounces",
+    align: "right",
+    render: (val: number) => formatInt(val),
     sorter: (a, b) => a.bounces - b.bounces,
   },
   {
-    title: "Bounce Rate",
+    title: "Visszafordulási arány",
     dataIndex: "bounceRate",
     key: "bounceRate",
     sorter: (a, b) => a.bounceRate - b.bounceRate,
     render: (rate: number) => {
-      let color = "#3f8600";
-      if (rate > 60) color = "#cf1322";
-      else if (rate > 35) color = "#faad14";
+      let color = "#146343";
+      if (rate > 60) color = "#a61d24";
+      else if (rate > 35) color = "#8a4f00";
       return (
         <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
           <Progress
@@ -63,7 +65,7 @@ const landingColumns: TableProps<LandingPageStat>["columns"] = [
             style={{ width: 80, margin: 0 }}
             showInfo={false}
           />
-          <span>{rate.toFixed(1)}%</span>
+          <span style={{ color }}>{formatPercent(rate, 1)}</span>
         </div>
       );
     },
@@ -72,7 +74,7 @@ const landingColumns: TableProps<LandingPageStat>["columns"] = [
 
 const exitColumns: TableProps<ExitPageStat>["columns"] = [
   {
-    title: "Kilépési oldal (Exit)",
+    title: "Kilépési oldal",
     dataIndex: "page",
     key: "page",
     render: (text: string) => <Text strong>{text || "/"}</Text>,
@@ -81,57 +83,25 @@ const exitColumns: TableProps<ExitPageStat>["columns"] = [
     title: "Kilépések száma",
     dataIndex: "exits",
     key: "exits",
+    align: "right",
+    render: (val: number) => formatInt(val),
     sorter: (a, b) => a.exits - b.exits,
   },
   {
-    title: "Kilépési arány",
+    title: "Az összes kilépés aránya",
     dataIndex: "exitRate",
     key: "exitRate",
+    align: "right",
     sorter: (a, b) => a.exitRate - b.exitRate,
-    render: (rate: number) => <Tag color="orange">{rate.toFixed(1)}%</Tag>,
+    render: (rate: number) => <strong style={{ color: "#18202c" }}>{formatPercent(rate, 1)}</strong>,
   },
 ];
 
-export default function LandingPages({ site, from, to }: Props) {
-  const [landingPages, setLandingPages] = useState<LandingPageStat[]>([]);
-  const [exitPages, setExitPages] = useState<ExitPageStat[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    const fetchData = async () => {
-      setLoading(true);
-      setError(null);
-      try {
-        const params = new URLSearchParams();
-        if (site) params.set("site", site);
-        if (from) params.set("from", formatLocalDate(from));
-        if (to) params.set("to", formatLocalDate(to));
-
-        const [landingRes, exitRes] = await Promise.all([
-          fetch(`/api/v1/statistics/landing-pages?${params.toString()}`),
-          fetch(`/api/v1/statistics/exit-pages?${params.toString()}`),
-        ]);
-
-        if (!landingRes.ok || !exitRes.ok) {
-          throw new Error("Hiba a landing/exit oldalak lekérésekor");
-        }
-
-        const landingData = await landingRes.json();
-        const exitData = await exitRes.json();
-
-        setLandingPages(landingData || []);
-        setExitPages(exitData || []);
-      } catch (err) {
-        console.error("Landing/Exit pages fetch error:", err);
-        setError("Nem sikerült betölteni az adatokat.");
-      } finally {
-        setLoading(false);
-      }
-    };
-
-    fetchData();
-  }, [site, from, to]);
+export default function LandingPages({ query }: Props) {
+  const landing = useList<LandingPageStat>(`statistics/landing-pages?${query}`);
+  const exits = useList<ExitPageStat>(`statistics/exit-pages?${query}`);
+  const landingPages = landing.data ?? [];
+  const exitPages = exits.data ?? [];
 
   const exportCSV = <T extends object>(data: T[], filename: string) => {
     if (!data.length) return;
@@ -145,44 +115,35 @@ export default function LandingPages({ site, from, to }: Props) {
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
+    URL.revokeObjectURL(url);
   };
 
-  if (loading) {
-    return (
-      <div style={{ display: "flex", justifyContent: "center", padding: "48px" }}>
-        <Spin size="large" />
-      </div>
-    );
-  }
-
-  if (error) {
-    return <Alert message={error} type="error" showIcon />;
-  }
-
   return (
-    <Row gutter={[24, 24]}>
+    <Row gutter={[{ xs: 12, sm: 16, lg: 20 }, { xs: 12, sm: 16, lg: 20 }]}>
       <Col xs={24} lg={12}>
         <Card
           title={
             <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-              <LoginOutlined style={{ color: "#1890ff" }} />
-              <span>Leggyakoribb Belépő Oldalak & Visszafordulás</span>
+              <LoginOutlined aria-hidden="true" style={{ color: "#0f4c81" }} />
+              <span>Belépési oldalak és visszafordulás</span>
             </div>
           }
           extra={
             <Button
-              size="small"
-              icon={<DownloadOutlined />}
+              icon={<DownloadOutlined aria-hidden="true" />}
+              aria-label="Belépési oldalak CSV letöltése"
+              disabled={!landingPages.length}
               onClick={() => exportCSV(landingPages, "landing_pages")}
             >
-              CSV
+              CSV letöltése
             </Button>
           }
         >
-          {landingPages.length === 0 ? (
-            <Empty description="Nincs elegendő adat" />
+          {landing.status !== "ready" ? <LoadState status={landing.status} /> : landingPages.length === 0 ? (
+            <Empty description="Nincs megjeleníthető belépési oldal." />
           ) : (
             <Table
+              scroll={{ x: "max-content" }}
               columns={landingColumns}
               dataSource={landingPages}
               rowKey="page"
@@ -197,24 +158,26 @@ export default function LandingPages({ site, from, to }: Props) {
         <Card
           title={
             <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-              <LogoutOutlined style={{ color: "#faad14" }} />
-              <span>Leggyakoribb Kilépő Oldalak (Lemondási Pontok)</span>
+              <LogoutOutlined aria-hidden="true" style={{ color: "#8a4f00" }} />
+              <span>Kilépési oldalak</span>
             </div>
           }
           extra={
             <Button
-              size="small"
-              icon={<DownloadOutlined />}
+              icon={<DownloadOutlined aria-hidden="true" />}
+              aria-label="Kilépési oldalak CSV letöltése"
+              disabled={!exitPages.length}
               onClick={() => exportCSV(exitPages, "exit_pages")}
             >
-              CSV
+              CSV letöltése
             </Button>
           }
         >
-          {exitPages.length === 0 ? (
-            <Empty description="Nincs elegendő adat" />
+          {exits.status !== "ready" ? <LoadState status={exits.status} /> : exitPages.length === 0 ? (
+            <Empty description="Nincs megjeleníthető kilépési oldal." />
           ) : (
             <Table
+              scroll={{ x: "max-content" }}
               columns={exitColumns}
               dataSource={exitPages}
               rowKey="page"

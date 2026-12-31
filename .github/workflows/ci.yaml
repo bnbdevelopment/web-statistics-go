@@ -61,7 +61,7 @@ jobs:
           CGO_ENABLED=0 go build -v -o /dev/null .
 
   frontend-check:
-    name: Frontend Lint & Build
+    name: Frontend Tests, Lint & Build
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -77,6 +77,10 @@ jobs:
       - name: Install dependencies
         working-directory: frontend
         run: npm ci --no-audit --no-fund
+
+      - name: Run dashboard tests
+        working-directory: frontend
+        run: npm test
 
       - name: Run linter
         working-directory: frontend

@@ -27,7 +27,7 @@ func main() {
 		return
 	}
 
-	log.Println("Connected to TimescaleDB successfully")
+	log.Println("Connected to database successfully")
 
 	// GeoIP initialization
 	geoDBPath := os.Getenv("GEODB_PATH")
