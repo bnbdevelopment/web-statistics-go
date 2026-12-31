@@ -52,10 +52,12 @@ A projektet Docker és Docker Compose segítségével lehet a legegyszerűbben f
 3.  **Indítsa el az alkalmazást a Docker Compose segítségével:**
 
     ```bash
-    docker-compose up -d --build
+    docker compose up -d --build --wait
     ```
 
-    Ez a parancs felépíti a backend és a frontend image-eket, és elindítja a konténereket a háttérben.
+    A Compose megvárja, hogy a TimescaleDB fogadja a kapcsolatokat. A backend induláskor lefuttatja a beépített migrációt, majd elindítja a szervert. A frontend a backend sikeres állapotellenőrzése után indul. A konténerek a belső hálózaton a `timescaledb:5432` és a `backend:3001` címeken érik el egymást. Az adatbázis nevét és a hozzáférést a `POSTGRES_DB`, `POSTGRES_USER` és `POSTGRES_PASSWORD` határozza meg.
+
+    Új TimescaleDB-adatbázisban a `web_metrics` tábla idő szerint particionált hypertable lesz. Az elsődleges kulcs az `id` és a `timestamp` együtt. Meglévő táblánál az indítás nem cseréli le az elsődleges kulcsot, és nem alakítja át a már tárolt eseményeket.
 
 4.  **Ellenőrizze, hogy az alkalmazás fut-e:**
 
@@ -69,6 +71,33 @@ Ajánlott egy hitelesítési proxyt (pl. Nginx, Traefik, Caddy) elé helyezni az
 -   **Biztonság:** A proxy képes kezelni a HTTPS-t, a hitelesítést és más biztonsági funkciókat.
 -   **Terheléselosztás:** Több backend példány esetén a proxy eloszthatja a terhelést.
 -   **Egységes hozzáférés:** A frontend és a backend egyetlen domainen keresztül érhető el.
+
+## Elemzés helyi MCP-kliensből
+
+A Go backend opcionális, csak olvasásra használható MCP-szervere a meglévő adatokat összesíti. Alapból ki van kapcsolva. A [Kubernetes-beállítás és a VPN-es elérés](charts/web-statistics/README.md#private-mcp-access) a meglévő backend Service-t használja.
+
+Compose esetén a futtató környezetben add meg a `MCP_ENABLED=true`, `MCP_ALLOWED_SITES=example.hu,shop.example.hu` és `MCP_TOKEN` változókat, majd futtasd a `docker compose up -d --build backend` parancsot. A tokenhez használj legalább 32 véletlen bájtot, például az `openssl rand -hex 32` kimenetét. A `.env` fájlt a Git követi, ezért a tokent tartsd azon kívül. A frontend a Compose-tól csak a belső backendcímet, az API-előtagot és a saját hálózati kötését kapja meg. A Compose alapbeállítása minden hálózati interfészen közzéteszi a backend portját. Kizárólag helyi használathoz a portkötést állítsd `127.0.0.1:3001:3001` értékre.
+
+A kliensben válaszd a Streamable HTTP protokollt, Compose esetén a `http://127.0.0.1:3001/mcp` címet, és a kliens titoktárolójából add hozzá az `Authorization: Bearer <token>` fejlécet. Böngészőből küldött, `Origin` fejlécet tartalmazó kéréseket a szerver elutasít. A fejlécek automatikus beállítását támogató kliens szükséges. Ha a kliens felhős modellt használ, az összesítéseket elküldheti a szolgáltatónak.
+
+| Eszköz | Eredmény |
+|---|---|
+| `list_sites` | Az engedélyezett webhelyek listája |
+| `traffic_summary` | Egyedi munkamenetek, kérések és az egyetlen kérést tartalmazó munkamenetek aránya százalékban |
+| `compare_periods` | Összehasonlítás az előző, azonos hosszúságú időszakkal. Nulla bázisnál a százalékos eltérés `null`. Az arány változását százalékpontban kapod meg. |
+| `traffic_series` | Idősor, alapból 24 egyenlő szakasszal (`intervals` 1–100) |
+| `top_pages` | Útvonalanként az egyedi munkamenetek száma (`limit` 1–50, alapból 10) |
+| `active_sessions` | Az elmúlt öt percben aktív munkamenetek |
+
+A lista kivételével minden művelethez kötelező a `site` pontos értéke. Az időszakos lekérdezések alapból az utolsó 24 órát használják. A `from` és `to` paramétert együtt add meg RFC 3339 formátumban, legfeljebb 90 napra. A kezdőpont beleszámít, a végpont kimarad. Például egy teljes januári hét összevetéséhez hívd a `compare_periods` eszközt a következő bemenettel.
+
+```json
+{"site":"example.hu","from":"2026-01-12T00:00:00+01:00","to":"2026-01-19T00:00:00+01:00"}
+```
+
+A munkamenetek száma nem azonos a személyek számával. A rangsor az URL paraméterei és töredéke nélkül készül, de maga az útvonal tartalmazhat érzékeny adatot. Csak megfelelő webhelyeket engedélyezz. A szerver nem ad vissza IP-címmezőt, munkamenet-azonosítót vagy egyedi eseménysort.
+
+A PostgreSQL-integrációs tesztekhez állítsd a `TEST_DATABASE_URL` értékét egy tesztadatbázis kapcsolati címére, majd futtasd a `go test ./...` parancsot a backend könyvtárában. A tesztek ideiglenes táblával dolgoznak. Kapcsolati cím nélkül az adatbázist igénylő tesztek kimaradnak.
 
 ## API Végpontok
 

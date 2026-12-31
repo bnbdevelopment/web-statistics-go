@@ -17,13 +17,12 @@ COPY package.json package-lock.json* ./
 
 # Build dependencies are required for Next.js TypeScript compilation. Only the
 # generated standalone output is copied into the runtime image.
-RUN npm ci --no-audit --no-fund
+RUN --mount=type=tmpfs,target=/root/.npm npm ci --no-audit --no-fund
 
 
 # Stage 2: Build the application
-FROM base AS builder
+FROM deps AS builder
 
-COPY --from=deps /app/node_modules ./node_modules
 COPY . .
 
 # Ensure public directory exists (create empty one if it doesn't)

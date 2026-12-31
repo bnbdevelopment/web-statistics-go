@@ -1,8 +1,6 @@
-version: '3.8'
 services:
   timescaledb:
     image: timescale/timescaledb:latest-pg12
-    container_name: timescaledb
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-timescaledb}
       POSTGRES_USER: ${POSTGRES_USER:-root}
@@ -11,24 +9,50 @@ services:
       - "5432:5432"
     volumes:
       - timescaledb_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 3s
+      timeout: 3s
+      retries: 20
 
   frontend:
     build: ./frontend
     ports:
       - "3000:3000"
-    env_file: ./.env
+    environment:
+      HOSTNAME: 0.0.0.0
+      BACKEND: http://backend:3001
+      PREFIX: ${PREFIX:-/api/v1}
     depends_on:
-      - backend
+      backend:
+        condition: service_healthy
 
   backend:
     build: ./backend
     env_file: ./.env
+    command: ["/bin/sh", "-ec", "./main migrate && exec ./main"]
     environment:
-      - GIN_MODE=release
+      GIN_MODE: release
+      BACKEND_PORT: "3001"
+      PREFIX: ${PREFIX:-/api/v1}
+      DB_HOST: timescaledb
+      DB_PORT: "5432"
+      DB_NAME: ${POSTGRES_DB:-timescaledb}
+      DB_USER: ${POSTGRES_USER:-root}
+      DB_PASSWORD: ${POSTGRES_PASSWORD:-12345}
+      MCP_ENABLED: ${MCP_ENABLED:-false}
+      MCP_ALLOWED_SITES: ${MCP_ALLOWED_SITES:-}
+      MCP_TOKEN: ${MCP_TOKEN:-}
     ports:
       - "3001:3001"
     depends_on:
-      - timescaledb
+      timescaledb:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:$$BACKEND_PORT$$PREFIX/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
 
 volumes:
   timescaledb_data:

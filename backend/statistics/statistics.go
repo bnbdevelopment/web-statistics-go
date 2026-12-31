@@ -122,13 +122,17 @@ type SiteTraffic struct {
 	Count int    `json:"count"`
 }
 
+func siteParam(c *gin.Context) string {
+	if site := c.Query("site"); site != "" {
+		return site
+	}
+	return c.Query("page")
+}
+
 func GetUsersByPages(c *gin.Context) {
 	startStr := c.Query("from")
 	endStr := c.Query("to")
-	site := c.Query("site")
-	if site == "" {
-		site = c.Query("page")
-	}
+	site := siteParam(c)
 
 	end := time.Now()
 	if endStr != "" {
@@ -151,45 +155,17 @@ func GetUsersByPages(c *gin.Context) {
 		start = t
 	}
 
-	// Build base query
-	var results []SiteTraffic
-	if site == "" {
-		query := `
-				SELECT page, COUNT(*) AS count
-				FROM (
-					SELECT DISTINCT session_id, page
-					FROM web_metrics
-					WHERE timestamp >= ? AND timestamp <= ?
-				) AS t
-				GROUP BY page
-				ORDER BY count DESC;
-			`
-		if err := database.Session.Raw(query, start, end).Scan(&results).Error; err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
-			return
-		}
-	} else {
-		query := `
-				SELECT page, COUNT(*) AS count
-				FROM (
-					SELECT DISTINCT session_id, page
-					FROM web_metrics
-					WHERE timestamp >= ? AND timestamp <= ? AND site = ?
-				) AS t
-				GROUP BY page
-				ORDER BY count DESC;
-			`
-		if err := database.Session.Raw(query, start, end, site).Scan(&results).Error; err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
-			return
-		}
+	window := Window{Site: site, From: start, To: end}
+	results, err := pageCounts(window.metrics(c.Request.Context(), database.Session, true))
+	if err != nil {
+		c.AbortWithStatus(http.StatusInternalServerError)
+		return
 	}
-
 	c.JSON(http.StatusOK, results)
 }
 
 type TrafficStat struct {
-	Interval       int    `json:"interval"`
+	Interval       int    `json:"interval" gorm:"column:bucket"`
 	Label          string `json:"label"`
 	Timestamp      string `json:"timestamp"`
 	UniqueSessions int    `json:"uniqueSessions"`
@@ -207,10 +183,7 @@ func GetTrafficStats(c *gin.Context) {
 	startStr := c.Query("from")
 	endStr := c.Query("to")
 	intervalsStr := c.DefaultQuery("intervals", "10")
-	site := c.Query("site")
-	if site == "" {
-		site = c.Query("page")
-	}
+	site := siteParam(c)
 	layout := "2006-01-02"
 	// default: last 24h
 	end := time.Now()
@@ -239,93 +212,16 @@ func GetTrafficStats(c *gin.Context) {
 		return
 	}
 
-	totalDuration := end.Sub(start)
-	intervalDuration := totalDuration / time.Duration(intervals)
-
-	type Result struct {
-		Interval       int
-		UniqueSessions int
-		TotalRequests  int
+	if intervals > 10000 || end.Sub(start).Microseconds() < int64(intervals) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid time range or interval count"})
+		return
 	}
-	var results []Result
-
-	if site == "" {
-
-		query := `
-			WITH interval_data AS (
-				SELECT
-					floor(extract(epoch from (timestamp - ?)) / ?)::int as interval,
-					session_id,
-					count(*) as cnt
-				FROM web_metrics
-				WHERE timestamp >= ? AND timestamp <= ?
-				GROUP BY interval, session_id
-			)
-			SELECT
-				interval,
-				count(DISTINCT session_id) as unique_sessions,
-				sum(cnt) as total_requests
-			FROM interval_data
-			GROUP BY interval
-			ORDER BY interval
-		`
-
-		if err := database.Session.Raw(query, start, intervalDuration.Seconds(), start, end).Scan(&results).Error; err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
-			return
-		}
-	} else {
-		query := `
-	WITH interval_data AS (
-		SELECT
-			floor(extract(epoch from (timestamp - ?)) / ?)::int as interval,
-			session_id,
-			count(*) as cnt
-		FROM web_metrics
-		WHERE timestamp >= ? AND timestamp <= ? AND site = ?
-		GROUP BY interval, session_id
-	)
-	SELECT
-		interval,
-		count(DISTINCT session_id) as unique_sessions,
-		sum(cnt) as total_requests
-	FROM interval_data
-	GROUP BY interval
-	ORDER BY interval
-`
-
-		if err := database.Session.Raw(query, start, intervalDuration.Seconds(), start, end, site).Scan(&results).Error; err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
-			return
-		}
+	window := Window{Site: site, From: start, To: end}
+	stats, err := window.Series(c.Request.Context(), database.Session, intervals)
+	if err != nil {
+		c.AbortWithStatus(http.StatusInternalServerError)
+		return
 	}
-
-	stats := make([]TrafficStat, intervals)
-	for i := 0; i < intervals; i++ {
-		tInterval := start.Add(time.Duration(i) * intervalDuration)
-		var label string
-		if totalDuration <= 36*time.Hour {
-			label = tInterval.Format("15:04")
-		} else {
-			label = tInterval.Format("01-02 15:04")
-		}
-
-		stats[i] = TrafficStat{
-			Interval:       i,
-			Label:          label,
-			Timestamp:      tInterval.Format(time.RFC3339),
-			UniqueSessions: 0,
-			TotalRequests:  0,
-		}
-	}
-
-	for _, r := range results {
-		if r.Interval >= 0 && r.Interval < intervals {
-			stats[r.Interval].UniqueSessions = r.UniqueSessions
-			stats[r.Interval].TotalRequests = r.TotalRequests
-		}
-	}
-
 	c.JSON(http.StatusOK, stats)
 }
 
@@ -335,7 +231,7 @@ type ActiveUsersResponse struct {
 
 func GetActiveUsers(c *gin.Context) {
 
-	page := c.Query("page")
+	page := siteParam(c)
 
 	count := ActiveUsers(page)
 
@@ -454,7 +350,7 @@ func GetFunnelStats(site string, from, to time.Time, customSteps ...string) stru
 func GetTimeOnTheSite(c *gin.Context) {
 	startStr := c.Query("from")
 	endStr := c.Query("to")
-	page := c.Query("page")
+	page := siteParam(c)
 	layout := "2006-01-02"
 
 	end := time.Now()

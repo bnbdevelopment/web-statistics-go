@@ -5,8 +5,8 @@ import (
 )
 
 type WebMetric struct {
-	Id        uint      `gorm:"primaryKey"`
-	Timestamp time.Time `gorm:"type:timestamp with time zone"`
+	Id        uint      `gorm:"primaryKey;autoIncrement"`
+	Timestamp time.Time `gorm:"type:timestamp with time zone;primaryKey"`
 	Page      string    `gorm:"size:255"`
 	Site      string    `gorm:"size:255"`
 	Ip        string    `gorm:"size:255"`

@@ -59,21 +59,40 @@ func Migrate() error {
 		return fmt.Errorf("database session is not initialized")
 	}
 
-	if err := Session.AutoMigrate(&structs.WebMetric{}); err != nil {
-		return err
-	}
+	return Session.Transaction(func(tx *gorm.DB) error {
+		fresh := !tx.Migrator().HasTable(&structs.WebMetric{})
+		if err := tx.AutoMigrate(&structs.WebMetric{}); err != nil {
+			return err
+		}
 
-	// Performance indexes on web_metrics
-	_ = Session.Exec("CREATE INDEX IF NOT EXISTS idx_web_metrics_site_ts ON web_metrics (site, timestamp DESC);")
-	_ = Session.Exec("CREATE INDEX IF NOT EXISTS idx_web_metrics_session_ts ON web_metrics (session_id, timestamp ASC);")
-	_ = Session.Exec("CREATE INDEX IF NOT EXISTS idx_web_metrics_site_page_ts ON web_metrics (site, page, timestamp);")
-	_ = Session.Exec("CREATE INDEX IF NOT EXISTS idx_web_metrics_city_ts ON web_metrics (city, timestamp);")
-
-	// Attempt TimescaleDB hypertable conversion if available
-	_ = Session.Exec("CREATE EXTENSION IF NOT EXISTS timescaledb CASCADE;")
-	_ = Session.Exec("SELECT create_hypertable('web_metrics', 'timestamp', if_not_exists => TRUE);")
-
-	return nil
+		// Existing tables may have an id-only primary key and live data.
+		// Converting those to hypertables requires a separate migration.
+		if fresh {
+			var available bool
+			if err := tx.Raw("SELECT EXISTS (SELECT FROM pg_available_extensions WHERE name = 'timescaledb')").Scan(&available).Error; err != nil {
+				return err
+			}
+			if available {
+				if err := tx.Exec("CREATE EXTENSION IF NOT EXISTS timescaledb CASCADE").Error; err != nil {
+					return err
+				}
+				if err := tx.Exec("SELECT create_hypertable('web_metrics', 'timestamp', if_not_exists => TRUE)").Error; err != nil {
+					return err
+				}
+			}
+		}
+		for _, query := range []string{
+			"CREATE INDEX IF NOT EXISTS idx_web_metrics_site_ts ON web_metrics (site, timestamp DESC)",
+			"CREATE INDEX IF NOT EXISTS idx_web_metrics_session_ts ON web_metrics (session_id, timestamp ASC)",
+			"CREATE INDEX IF NOT EXISTS idx_web_metrics_site_page_ts ON web_metrics (site, page, timestamp)",
+			"CREATE INDEX IF NOT EXISTS idx_web_metrics_city_ts ON web_metrics (city, timestamp)",
+		} {
+			if err := tx.Exec(query).Error; err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
 
 func getEnv(key, defaultValue string) string {

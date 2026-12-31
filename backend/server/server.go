@@ -7,6 +7,7 @@ import (
 	"statistics/analysis"
 	"statistics/database"
 	"statistics/geolocation"
+	"statistics/mcpserver"
 	"statistics/prometheus"
 	"statistics/statistics"
 	"statistics/structs"
@@ -435,6 +436,24 @@ func Server() {
 		port = "3001"
 	}
 
+	registerRoutes(router, prefix)
+
+	log.Println("prefix", prefix)
+	log.Print("Starting server on port " + port)
+	err := router.Run("0.0.0.0:" + port)
+	if err != nil {
+		log.Println("Failed to start server", "error", err)
+		panic(err)
+	}
+}
+
+func registerRoutes(router *gin.Engine, prefix string) {
+	if handler, err := mcpserver.FromEnv(database.Session); err != nil {
+		log.Printf("MCP disabled: %v", err)
+	} else if handler != nil {
+		router.Any("/mcp", gin.WrapH(handler))
+	}
+
 	router.Use(CORSMiddleware())
 
 	// Ingestion
@@ -509,11 +528,4 @@ func Server() {
 		c.JSON(http.StatusOK, gin.H{"status": "healthy"})
 	})
 
-	log.Println("prefix", prefix)
-	log.Print("Starting server on port " + port)
-	err := router.Run("0.0.0.0:" + port)
-	if err != nil {
-		log.Println("Failed to start server", "error", err)
-		panic(err)
-	}
 }
