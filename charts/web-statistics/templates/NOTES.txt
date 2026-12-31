@@ -7,3 +7,9 @@ Backend service:  {{ include "web-statistics.fullname" . }}-backend:{{ .Values.b
 No ingress is enabled. For local access:
   kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "web-statistics.fullname" . }}-frontend 3000:{{ .Values.frontend.service.port }}
 {{- end }}
+
+{{- if (.Values.mcp | default dict).enabled }}
+
+For private MCP access, run the following command and connect to http://127.0.0.1:13001/mcp with your bearer token.
+  kubectl -n {{ .Release.Namespace }} port-forward --address 127.0.0.1 svc/{{ include "web-statistics.fullname" . }}-backend 13001:{{ .Values.backend.service.port }}
+{{- end }}

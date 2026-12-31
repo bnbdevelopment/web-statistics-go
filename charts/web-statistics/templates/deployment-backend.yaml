@@ -74,6 +74,22 @@ spec:
             - name: GIN_MODE
               value: {{ .Values.backend.env.ginMode | quote }}
             {{- include "web-statistics.databaseEnv" . | nindent 12 }}
+            {{- if (.Values.mcp | default dict).enabled }}
+            {{- range .Values.backend.extraEnv }}
+            {{- if has .name (list "MCP_ENABLED" "MCP_ALLOWED_SITES" "MCP_TOKEN") }}
+            {{- fail (printf "Remove %s from backend.extraEnv when using mcp.enabled" .name) }}
+            {{- end }}
+            {{- end }}
+            - name: MCP_ENABLED
+              value: "true"
+            - name: MCP_ALLOWED_SITES
+              value: {{ join "," .Values.mcp.allowedSites | quote }}
+            - name: MCP_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.mcp.existingSecret | quote }}
+                  key: {{ .Values.mcp.secretKey | quote }}
+            {{- end }}
             {{- if .Values.geoip.enabled }}
             - name: GEODB_PATH
               value: {{ .Values.geoip.path | quote }}

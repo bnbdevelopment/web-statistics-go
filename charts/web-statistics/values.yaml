@@ -171,6 +171,14 @@ database:
   password: ""
   sslMode: require
 
+# Served by the backend on /mcp. No ingress route is added.
+mcp:
+  enabled: false
+  # Exact site names, for example ["example.hu", "shop.example.hu"].
+  allowedSites: []
+  existingSecret: ""
+  secretKey: token
+
 geoip:
   enabled: false
   path: /geodb/GeoDB.mmdb

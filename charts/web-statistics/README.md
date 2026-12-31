@@ -74,6 +74,10 @@ For a local evaluation, the chart can create a database Secret from values by se
 | `frontend.image.*` | Artifact Registry frontend | Frontend image location and immutable SemVer tag. |
 | `imagePullSecrets` | `[]` | Registry credentials for both workloads. |
 | `backend.env.prefix` | `/api/v1` | API base path. The bundled frontend currently calls this path. |
+| `mcp.enabled` | `false` | Enable the backend's read-only MCP endpoint at `/mcp`. |
+| `mcp.allowedSites` | `[]` | Exact site names the client may query. Required when enabled. |
+| `mcp.existingSecret` | `""` | Name of a Secret in the release namespace containing the bearer token. Required when enabled. |
+| `mcp.secretKey` | `token` | Key containing the token in the referenced Secret. |
 | `ingress.enabled` | `false` | Creates a standard Kubernetes `Ingress`. |
 | `traefik.ingressRoute.enabled` | `false` | Creates a Traefik `IngressRoute`; requires the Traefik CRD. |
 | `serviceMonitor.enabled` | `false` | Scrapes backend metrics from `/metrics`; requires Prometheus Operator. |
@@ -120,21 +124,19 @@ Containers run as UID/GID 1001, drop Linux capabilities, disallow privilege esca
 
 ## Private MCP access
 
-Use a backend image built with MCP support. The default chart keeps the endpoint disabled. To enable it, first generate a random token (for example with `openssl rand -hex 32`) and store it in your local client's secret store and in the `token` key of a Kubernetes Secret named `web-statistics-mcp` in the release namespace. Keep the token out of Helm values and Git. Merge these entries into the existing backend environment, preserving other entries.
+Use backend version 0.4.0 or later. Generate a random token (for example with `openssl rand -hex 32`) and store it in your local client's secret store and in the `token` key of a Kubernetes Secret named `web-statistics-mcp` in the release namespace. Keep the token out of Helm values and Git. Add the following to your values file.
 
 ```yaml
-backend:
-  extraEnv:
-    - name: MCP_ENABLED
-      value: "true"
-    - name: MCP_ALLOWED_SITES
-      value: "example.hu,shop.example.hu"
-    - name: MCP_TOKEN
-      valueFrom:
-        secretKeyRef:
-          name: web-statistics-mcp
-          key: token
+mcp:
+  enabled: true
+  allowedSites:
+    - example.hu
+    - shop.example.hu
+  existingSecret: web-statistics-mcp
+  secretKey: token
 ```
+
+If you previously configured MCP through `backend.extraEnv`, remove the `MCP_ENABLED`, `MCP_ALLOWED_SITES` and `MCP_TOKEN` entries when switching to this block. Helm rejects duplicate configuration. With the chart switch off, legacy environment variables still work.
 
 The backend serves Streamable HTTP at `/mcp` on its existing port. The path is independent of `backend.env.prefix`. Keep it off public ingress routes. Check for catch-all routes to the backend and for public access to the Service itself. The chart's default API path does not include MCP. For VPN access, use an internal HTTPS ingress with an exact `/mcp` route to the backend, or forward the Service over your Kubernetes connection. For the sample release and namespace above, run
 
@@ -144,4 +146,4 @@ kubectl -n web-statistics port-forward --address 127.0.0.1 service/web-statistic
 
 Connect a non-browser client to `http://127.0.0.1:13001/mcp` with an `Authorization: Bearer <token>` header on each request. No sticky sessions are required. The endpoint rejects requests with an Origin header. Static bearer authentication does not provide OAuth discovery or user-specific permissions. Existing REST endpoints require their own protection.
 
-Configuration is read at startup. Missing or invalid settings leave MCP disabled. Kubernetes requires the referenced Secret before the pod can start. Restart all backend replicas after changing the Secret. To disable access, remove the three environment entries and complete the rollout before deleting the Secret.
+Configuration is read at startup. Missing or invalid settings leave MCP disabled. Kubernetes requires the referenced Secret before the pod can start. Restart all backend replicas after changing the Secret. To disable access, set `mcp.enabled: false`, remove any legacy MCP variables from `backend.extraEnv` or `backend.envFrom`, and complete the rollout before deleting the Secret.
