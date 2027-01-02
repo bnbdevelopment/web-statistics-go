@@ -1,12 +1,19 @@
+"use client";
+
 import { Empty } from "antd";
+import { useThemeMode } from "../ThemeProvider";
 import { number } from "./insights";
 import styles from "./Insights.module.css";
 
 const days = ["Hétfő", "Kedd", "Szerda", "Csütörtök", "Péntek", "Szombat", "Vasárnap"];
 const hours = Array.from({ length: 24 }, (_, hour) => String(hour).padStart(2, "0"));
-const levels = ["#eff2f6", "#d4eaff", "#94caff", "#53a4ed", "#1766b6", "#0f4c81"];
+const lightLevels = ["#F4F4F5", "#E2D9FB", "#C5B2F7", "#6F43D6", "#4B1FB8", "#22207F"];
+const darkLevels = ["#161618", "#262547", "#342B6E", "#4B2B9E", "#6519D4", "#B88CFF"];
 
 export default function Heatmap({ rows }: { rows: number[][] }) {
+  const { resolved } = useThemeMode();
+  const isDark = resolved === "dark";
+  const levels = isDark ? darkLevels : lightLevels;
   const max = Math.max(...rows.flat());
   if (!max) {
     return <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="Nincs megjeleníthető kérés." />;
@@ -41,11 +48,14 @@ export default function Heatmap({ rows }: { rows: number[][] }) {
                 <th scope="row">{days[day]}</th>
                 {row.map((count, hour) => {
                   const level = Math.ceil((count / max) * (levels.length - 1));
+                  const textColor = isDark
+                    ? level === 5 ? "#121317" : level === 4 ? "#FFFFFF" : "#F4F5F9"
+                    : level >= 3 ? "#FFFFFF" : "#121317";
                   return (
                     <td
                       key={hour}
                       title={`${days[day]} ${hours[hour]}:00 – ${number(count)} kérés`}
-                      style={{ backgroundColor: levels[level], color: level >= 4 ? "#fff" : "#102540" }}
+                      style={{ backgroundColor: levels[level], color: textColor }}
                     >
                       {count ? number(count) : <span className={styles.hidden}>0</span>}
                     </td>

@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Empty, Select, Table, type TableColumnsType } from "antd";
+import CopyPathButton from "../CopyPathButton";
 import { dateTime, number, signed, type Journey, type PageStats, type Period } from "./insights";
 import styles from "./Insights.module.css";
 
@@ -23,6 +24,12 @@ const pageColumns: TableColumnsType<PageStats> = [
     dataIndex: "page",
     className: styles.path,
     sorter: (a, b) => a.page.localeCompare(b.page, "hu"),
+    render: (page: string) => (
+      <span style={{ display: "inline-flex", alignItems: "center", gap: 8, maxWidth: "100%" }}>
+        <span className="mono" style={{ overflowWrap: "anywhere" }}>{page || "/"}</span>
+        <CopyPathButton path={page || "/"} />
+      </span>
+    ),
   },
   {
     title: "Munkamenetek",
@@ -94,7 +101,7 @@ export function Pages({ pages, previous }: { pages: PageStats[]; previous: Perio
   return (
     <>
       <p>
-        <strong>Az oldalak teljesítménye</strong> az előző időszakhoz képest
+        Előző időszak
         {" "}({dateTime(new Date(previous.from))} – {dateTime(new Date(previous.to))}, budapesti idő).
       </p>
       <p className={styles.note}>
@@ -121,6 +128,12 @@ const journeyColumns: TableColumnsType<Journey> = [
     dataIndex: "from",
     className: styles.path,
     sorter: (a, b) => a.from.localeCompare(b.from, "hu"),
+    render: (from: string) => (
+      <span style={{ display: "inline-flex", alignItems: "center", gap: 8, maxWidth: "100%" }}>
+        <span className="mono" style={{ overflowWrap: "anywhere" }}>{from || "/"}</span>
+        <CopyPathButton path={from || "/"} />
+      </span>
+    ),
   },
   {
     title: "Következő lépés",
@@ -129,7 +142,12 @@ const journeyColumns: TableColumnsType<Journey> = [
     render: (_, row) => {
       if (row.to === null) return <strong className={styles.fall}>Kilépés</strong>;
       if (row.to === row.from) return <strong>Ismétlés ugyanazon az oldalon</strong>;
-      return row.to;
+      return (
+        <span style={{ display: "inline-flex", alignItems: "center", gap: 8, maxWidth: "100%" }}>
+          <span className="mono" style={{ overflowWrap: "anywhere" }}>{row.to}</span>
+          <CopyPathButton path={row.to} />
+        </span>
+      );
     },
   },
   {
@@ -175,7 +193,6 @@ export function Journeys({ journeys }: { journeys: Journey[] }) {
   return (
     <>
       <div className={styles.toolbar}>
-        <strong>Oldalváltások és kilépések</strong>
         <div className={styles.filterGroup}>
           <label htmlFor="journey-filter" className={styles.filterLabel}>Szűrés</label>
           <Select

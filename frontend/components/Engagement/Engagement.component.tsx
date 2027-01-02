@@ -32,15 +32,15 @@ const { Text } = Typography;
 const segmentCopy: Record<string, { name: string; description: string }> = {
   "Highly Engaged": {
     name: "Erősen elkötelezett",
-    description: "75 pont felett: fókuszált, magas elköteleződésű munkamenetek.",
+    description: "Legalább 75 pont",
   },
   Emerging: {
     name: "Közepesen elkötelezett",
-    description: "40–74 pont: közepes elköteleződésű munkamenetek.",
+    description: "40–74 pont",
   },
   "At Risk": {
     name: "Kockázatos",
-    description: "40 pont alatt: gyors kilépés vagy elakadás.",
+    description: "40 pont alatt",
   },
 };
 
@@ -79,30 +79,30 @@ const Engagement = ({ query }: Props) => {
   }
 
   return (
-    <Row gutter={[{ xs: 12, sm: 16, lg: 20 }, { xs: 12, sm: 16, lg: 20 }]}>
+    <Row gutter={[16, 16]}>
       <Col xs={24} lg={10}>
-        <Card title={`Átlagos elköteleződés: ${formatDecimal(data.averageScore, 1)}`}>
+        <Card style={{ height: "100%" }} title={`Átlagos elköteleződés: ${formatDecimal(data.averageScore, 1)}`}>
           {data.segments.map((segment) => {
             const copy = segmentCopy[segment.name];
             return (
               <div key={segment.name} style={{ marginBottom: 16 }}>
                 <div style={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap", gap: 4 }}>
                   <Text strong>{copy?.name ?? segment.name}</Text>
-                  <Text style={{ color: "#4d5a6b", fontSize: 13 }}>
+                  <Text style={{ color: "var(--text-secondary)", fontSize: 13 }}>
                     {formatInt(segment.count)} munkamenet · {formatPercent(segment.percentage, 1)}
                   </Text>
                 </div>
                 <Text type="secondary" style={{ display: "block", marginBottom: 4 }}>
                   {copy?.description ?? segment.description}
                 </Text>
-                <Progress percent={segment.percentage} strokeColor="#0f4c81" showInfo={false} />
+                <Progress percent={segment.percentage} strokeColor="var(--brand-primary)" showInfo={false} />
               </div>
             );
           })}
         </Card>
       </Col>
       <Col xs={24} lg={14}>
-        <Card title="Legmagasabb pontszámú munkamenetek">
+        <Card style={{ height: "100%" }} title="Legmagasabb pontszámú munkamenetek">
           <Table scroll={{ x: "max-content" }} columns={columns} dataSource={data.topSessions} pagination={false} rowKey="sessionId" size="small" />
         </Card>
       </Col>

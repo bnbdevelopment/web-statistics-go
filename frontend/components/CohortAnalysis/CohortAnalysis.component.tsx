@@ -1,7 +1,8 @@
 "use client";
 import { useState } from "react";
 import { LoadState, useList } from "../useApi";
-import { CHART_AXIS_LINE, CHART_COLORS, CHART_TICK, ChartFootnote, ChartLegend, ChartTooltipCard } from "../ChartParts";
+import { ChartFootnote, ChartLegend, ChartTooltipCard, useChartTheme } from "../ChartParts";
+import { useThemeMode } from "../ThemeProvider";
 import { formatDate, formatInt, formatPercent } from "@/utils/format";
 import {
   Table,
@@ -55,7 +56,7 @@ const CohortSummary = ({ data }: { data: CohortData[] }) => {
   const recentRetention = mostRecentCohort.retention_data.length > keyWeek ? mostRecentCohort.retention_data[keyWeek] : -1;
 
   const trend = recentRetention > averageRetention ? "jobb" : "alacsonyabb";
-  const trendColor = recentRetention > averageRetention ? "#146343" : "#8a4f00";
+  const trendColor = recentRetention > averageRetention ? "var(--semantic-success)" : "var(--semantic-warning)";
 
   const insights = [];
 
@@ -71,7 +72,7 @@ const CohortSummary = ({ data }: { data: CohortData[] }) => {
   if (bestCohort.retention >= 0) {
     insights.push(
       <li key="2">
-        A legjobban teljesítő csoport a <strong style={{ color: "#146343" }}>{formatDate(new Date(bestCohort.date))}-i</strong> volt, {formatPercent(bestCohort.retention, 1)}-os megtartással a {keyWeek}. héten.
+        A legjobban teljesítő csoport a <strong style={{ color: "var(--semantic-success)" }}>{formatDate(new Date(bestCohort.date))}-i</strong> volt, {formatPercent(bestCohort.retention, 1)}-os megtartással a {keyWeek}. héten.
       </li>
     );
   }
@@ -87,15 +88,25 @@ const CohortSummary = ({ data }: { data: CohortData[] }) => {
   );
 };
 
-function retentionCellStyle(percentage: number): { background: string; color: string } {
-  if (percentage <= 0) return { background: "#eff2f6", color: "#102540" };
-  if (percentage <= 10) return { background: "#d4eaff", color: "#102540" };
-  if (percentage <= 25) return { background: "#94caff", color: "#102540" };
-  if (percentage <= 50) return { background: "#53a4ed", color: "#102540" };
-  return { background: "#0f4c81", color: "#ffffff" };
+function retentionCellStyle(percentage: number, isDark: boolean): { background: string; color: string } {
+  if (isDark) {
+    if (percentage <= 0) return { background: "#161618", color: "#F5F5F5" };
+    if (percentage <= 10) return { background: "#262547", color: "#F5F5F5" };
+    if (percentage <= 25) return { background: "#342B6E", color: "#F5F5F5" };
+    if (percentage <= 50) return { background: "#4B2B9E", color: "#F5F5F5" };
+    return { background: "#B88CFF", color: "#0A0A0A" };
+  }
+  if (percentage <= 0) return { background: "#F4F4F5", color: "#18181B" };
+  if (percentage <= 10) return { background: "#E2D9FB", color: "#18181B" };
+  if (percentage <= 25) return { background: "#C5B2F7", color: "#18181B" };
+  if (percentage <= 50) return { background: "#4B1FB8", color: "#FFFFFF" };
+  return { background: "#22207F", color: "#FFFFFF" };
 }
 
 const CohortAnalysis = ({ query }: { query: string }) => {
+  const { resolved } = useThemeMode();
+  const isDark = resolved === "dark";
+  const { colors, tick, axisLine } = useChartTheme();
   const [view, setView] = useState<string | number>("Táblázat");
   const numberOfWeeks = 12;
   const result = useList<CohortData>(`cohort?${query}&weeks=${numberOfWeeks}`, "POST");
@@ -153,7 +164,7 @@ const CohortAnalysis = ({ query }: { query: string }) => {
             );
             const cohortDate = formatDate(new Date(record.cohort_date));
             const tooltipText = `A ${cohortDate} héten érkezett ${formatInt(record.total_users)} munkamenetből ${formatInt(returningSessions)} tért vissza a(z) ${i}. héten.`;
-            const cellStyle = retentionCellStyle(percentage);
+            const cellStyle = retentionCellStyle(percentage, isDark);
 
             return (
               <Tooltip title={tooltipText} trigger={["hover", "focus", "click"]}>
@@ -197,16 +208,16 @@ const CohortAnalysis = ({ query }: { query: string }) => {
 
     return (
       <>
-        <ChartLegend items={[{ color: CHART_COLORS.primary, label: "Átlagos megtartás (%)", kind: "line" }]} />
+        <ChartLegend items={[{ color: colors.primary, label: "Átlagos megtartás (%)", kind: "line" }]} />
         <ResponsiveContainer width="100%" height={340}>
           <AreaChart data={chartData} margin={{ top: 8, right: 8 }}>
-            <CartesianGrid strokeDasharray="3 3" vertical={false} stroke={CHART_COLORS.grid} />
-            <XAxis dataKey="name" axisLine={CHART_AXIS_LINE} tickLine={false} tick={CHART_TICK} />
+            <CartesianGrid strokeDasharray="3 3" vertical={false} stroke={colors.grid} />
+            <XAxis dataKey="name" axisLine={axisLine} tickLine={false} tick={tick} />
             <YAxis
               domain={[0, 100]}
-              axisLine={CHART_AXIS_LINE}
+              axisLine={axisLine}
               tickLine={false}
-              tick={CHART_TICK}
+              tick={tick}
               tickFormatter={(value: number) => `${value}%`}
             />
             <ChartTooltip
@@ -216,7 +227,7 @@ const CohortAnalysis = ({ query }: { query: string }) => {
                 return (
                   <ChartTooltipCard
                     title={point.name}
-                    rows={[{ label: "Átlagos megtartás", value: formatPercent(point.value, 1), color: CHART_COLORS.primary }]}
+                    rows={[{ label: "Átlagos megtartás", value: formatPercent(point.value, 1), color: colors.primary }]}
                   />
                 );
               }}
@@ -225,10 +236,10 @@ const CohortAnalysis = ({ query }: { query: string }) => {
               type="monotone"
               dataKey="value"
               name="Átlagos megtartás (%)"
-              stroke={CHART_COLORS.primary}
+              stroke={colors.primary}
               strokeWidth={2.5}
-              fill={CHART_COLORS.primary}
-              fillOpacity={0.08}
+              fill={colors.primary}
+              fillOpacity={0.1}
               isAnimationActive={false}
             />
           </AreaChart>

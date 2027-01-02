@@ -294,6 +294,7 @@ func registerRoutes(router *gin.Engine, prefix string) *mcpserver.Handler {
 	// Ingestion
 	router.GET(prefix+"/put-traffic", userTraffic)
 	router.POST(prefix+"/put-traffic", userTraffic)
+	router.GET(prefix+"/favicon", getSiteFavicon)
 
 	// Core traffic & site queries (support both GET and POST)
 	router.GET(prefix+"/traffic", traffic)

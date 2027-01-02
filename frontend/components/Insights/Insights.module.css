@@ -6,7 +6,7 @@
 }
 
 .card :focus-visible {
-  outline: 2px solid #0f4c81;
+  outline: 2px solid var(--brand-accent);
   outline-offset: 2px;
 }
 
@@ -15,7 +15,7 @@
 }
 
 .note {
-  color: #4d5a6b;
+  color: var(--text-secondary);
   font-size: 0.8125rem;
   line-height: 1.6;
 }
@@ -34,11 +34,11 @@
 }
 
 .rise {
-  color: #146343;
+  color: var(--semantic-success);
 }
 
 .fall {
-  color: #a61d24;
+  color: var(--semantic-error);
 }
 
 .more {
@@ -48,7 +48,7 @@
 .more summary {
   cursor: pointer;
   width: fit-content;
-  color: #0f4c81;
+  color: var(--brand-primary);
   padding: 4px 0;
   min-height: 44px;
   display: inline-flex;
@@ -65,7 +65,7 @@
 .filterLabel {
   font-size: 0.8125rem;
   font-weight: 600;
-  color: #4d5a6b;
+  color: var(--text-secondary);
 }
 
 .more summary:hover {
@@ -114,7 +114,7 @@
 }
 
 .heatmap th {
-  color: #4d5a6b;
+  color: var(--text-secondary);
   text-align: center;
   font-weight: 500;
   padding: 3px;
@@ -124,7 +124,7 @@
   text-align: left;
   position: sticky;
   left: 0;
-  background: #fff;
+  background: var(--bg-surface);
   padding-right: 10px;
 }
 

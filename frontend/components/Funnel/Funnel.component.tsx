@@ -39,7 +39,7 @@ const Funnel = ({ query }: Props) => {
         <Row gutter={[12, 8]} align="middle" justify="space-between">
           <Col xs={24} sm={10}>
             <Text strong style={{ overflowWrap: "anywhere" }}>{`${index + 1}. ${step.step}`}</Text>
-            <div style={{ color: "#4d5a6b", fontSize: 12 }}>
+            <div style={{ color: "var(--text-secondary)", fontSize: 12 }}>
               {formatInt(step.users)} egyedi munkamenet {index > 0 ? `(-${formatPercent(step.dropoff, 1)} lemorzsolódás)` : ""}
             </div>
           </Col>
@@ -47,7 +47,7 @@ const Funnel = ({ query }: Props) => {
             <Progress
               percent={step.conversion}
               format={(percent) => formatPercent(percent ?? 0, 1)}
-              strokeColor={index === funnel.steps.length - 1 ? "#146343" : "#0f4c81"}
+              strokeColor={index === funnel.steps.length - 1 ? "var(--semantic-success)" : "var(--brand-primary)"}
             />
           </Col>
         </Row>
@@ -61,9 +61,9 @@ const Funnel = ({ query }: Props) => {
         <Space direction="vertical" style={{ width: "100%" }}>
           <label
             htmlFor="funnel-steps"
-            style={{ display: "flex", alignItems: "center", gap: 6, color: "#4d5a6b", fontSize: 12, fontWeight: 600 }}
+            style={{ display: "flex", alignItems: "center", gap: 6, color: "var(--text-secondary)", fontSize: 12, fontWeight: 600 }}
           >
-            <FilterOutlined aria-hidden="true" style={{ color: "#0f4c81" }} />
+            <FilterOutlined aria-hidden="true" style={{ color: "var(--brand-primary)" }} />
             Egyedi tölcsér összeállítása (válaszd ki a lépéseket sorrendben):
           </label>
           <Select
@@ -77,7 +77,7 @@ const Funnel = ({ query }: Props) => {
             options={(pages.data?.pages ?? []).map((p) => ({ value: p, label: p }))}
             allowClear
           />
-          {pages.status === "error" && <Text style={{ color: "#a61d24" }}>Hiba: Az oldalak listája nem tölthető be.</Text>}
+          {pages.status === "error" && <Text style={{ color: "var(--semantic-error)" }}>Hiba: Az oldalak listája nem tölthető be.</Text>}
         </Space>
       </div>
 
@@ -89,18 +89,18 @@ const Funnel = ({ query }: Props) => {
         <div>
           <Card
             size="small"
-            style={{ marginBottom: 16, background: "#f6f5f1", borderColor: "#e2e0d8" }}
+            style={{ marginBottom: 16, background: "var(--bg-subtle)", borderColor: "var(--border-subtle)" }}
           >
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
               <div>
-                <Text strong style={{ fontSize: 15, color: "#18202c" }}>
+                <Text strong style={{ fontSize: 15, color: "var(--text-primary)" }}>
                   Összesített konverzió: {formatPercent(funnel.overallConversion, 1)}
                 </Text>
-                <div style={{ color: "#4d5a6b", fontSize: 12 }}>
+                <div style={{ color: "var(--text-secondary)", fontSize: 12 }}>
                   Az első lépésnél {formatInt(funnel.firstStepSize)} egyedi munkamenet indult.
                 </div>
               </div>
-              <span style={{ color: "#0f4c81", fontWeight: 600, fontSize: 13 }}>
+              <span style={{ color: "var(--brand-primary)", fontWeight: 600, fontSize: 13 }}>
                 {funnel.steps.length} lépéses tölcsér
               </span>
             </div>

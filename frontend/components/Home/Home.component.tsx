@@ -1,32 +1,48 @@
 "use client";
-import { useState, type ReactNode } from "react";
+
+import { useEffect, useState, type ReactNode } from "react";
 import dynamic from "next/dynamic";
-import {
-  Alert, Card, Statistic, Row, Col, Layout, Divider, Typography, Collapse, Skeleton, Empty, Grid,
-} from "antd";
-import type { CollapseProps } from "antd";
-import { ResponsiveContainer, Tooltip as RechartsTooltip, XAxis, YAxis, BarChart, Bar, CartesianGrid } from "recharts";
+import { Alert, Button, Card, Col, Empty, Grid, Row, Skeleton } from "antd";
+import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip as RechartsTooltip, XAxis, YAxis } from "recharts";
 import { useSearchParams } from "next/navigation";
+import WorkspaceShell, { type DashboardView } from "../Shell/WorkspaceShell";
 import StatisticsTable from "../StatisticsTable/StatisticsTable.component";
-import Header from "../Header/Header.component";
-import Footer from "../Footer/Footer.component";
-import Insights from "../Insights/Insights.component";
 import TrafficChart from "./TrafficChart";
-import { CHART_AXIS_LINE, CHART_COLORS, CHART_TICK, ChartLegend, ChartTooltipCard } from "../ChartParts";
-import { comparisonPeriods, formatLocalDate, type Period } from "@/utils/date";
-import { formatInt, formatSignedPercent } from "@/utils/format";
+import Anomalies from "../Insights/Anomalies";
+import Heatmap from "../Insights/Heatmap";
+import { Journeys, Pages } from "../Insights/Breakdowns";
+import type { InsightsData } from "../Insights/insights";
+import { ChartLegend, ChartTooltipCard, useChartTheme } from "../ChartParts";
+import {
+  comparisonPeriods,
+  formatLocalDate,
+  parseIsoDateLocal,
+  presetDates,
+  type DatePreset,
+  type Period,
+} from "@/utils/date";
+import { formatDecimal, formatInt, formatSignedPercent } from "@/utils/format";
+import {
+  DEFAULT_TRAFFIC_SERIES,
+  loadSavedSeries,
+  saveSeries,
+  type TrafficPoint,
+  type TrafficSeriesVisibility,
+} from "@/utils/traffic";
 import type { Result } from "@/utils/request";
 import { LoadState, useApi, useList } from "../useApi";
 import type { LocationData } from "../Map/Map.component";
+import type { ArchetypeAlert } from "../Alerts/Alerts.component";
+import styles from "./Home.module.css";
 
 const MapComponent = dynamic(() => import("../Map/Map.component"), {
   ssr: false,
-  loading: () => <Skeleton active style={{ minHeight: 350, padding: 24 }} />,
+  loading: () => <Skeleton active style={{ minHeight: 320, padding: 24 }} />,
 });
 
 const AverageJourney = dynamic(() => import("../AverageJourney/AverageJourney.component"), {
   ssr: false,
-  loading: () => <Skeleton active style={{ minHeight: 350, padding: 24 }} />,
+  loading: () => <Skeleton active style={{ minHeight: 360, padding: 24 }} />,
 });
 
 const CohortAnalysis = dynamic(() => import("../CohortAnalysis/CohortAnalysis.component"), {
@@ -57,286 +73,669 @@ const LandingPages = dynamic(() => import("../LandingPages/LandingPages.componen
   loading: () => <Skeleton active paragraph={{ rows: 5 }} />,
 });
 
-const { Content } = Layout;
-const { Title } = Typography;
+const VALID_VIEWS = new Set<DashboardView>(["overview", "timing", "pages", "audience"]);
+const VALID_PRESETS = new Set<Exclude<DatePreset, "custom">>([
+  "24h", "today", "yesterday", "7d", "30d", "90d",
+]);
 
-function formatPeriodSummary(period: Period) {
-  if (period.from.includes("T")) {
-    return "Utolsó 24 óra (budapesti idő)";
+function formatClock(date: Date): string {
+  return new Intl.DateTimeFormat("hu-HU", {
+    timeZone: "Europe/Budapest",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+  }).format(date);
+}
+
+function initialDateState(searchParams: URLSearchParams): {
+  preset: DatePreset;
+  dates: [Date | null, Date | null];
+} {
+  const fromParam = parseIsoDateLocal(searchParams.get("from"));
+  const toParam = parseIsoDateLocal(searchParams.get("to"));
+  if (fromParam && toParam && fromParam.getTime() <= toParam.getTime()) {
+    return { preset: "custom", dates: [fromParam, toParam] };
   }
-  return period.from === period.to
-    ? `${period.from} (budapesti idő)`
-    : `${period.from} – ${period.to} (budapesti idő)`;
+  const presetParam = searchParams.get("preset") as Exclude<DatePreset, "custom"> | null;
+  if (presetParam && VALID_PRESETS.has(presetParam)) {
+    return { preset: presetParam, dates: presetDates(presetParam) };
+  }
+  return { preset: "24h", dates: [null, null] };
+}
+
+function initialView(searchParams: URLSearchParams): DashboardView {
+  const raw = searchParams.get("view") as DashboardView | null;
+  return raw && VALID_VIEWS.has(raw) ? raw : "overview";
+}
+
+function syncUrlState(
+  site: string,
+  view: DashboardView,
+  preset: DatePreset,
+  dates: [Date | null, Date | null],
+) {
+  const params = new URLSearchParams();
+  if (site) params.set("site", site);
+  if (view !== "overview") params.set("view", view);
+  if (preset === "custom" && dates[0] && dates[1]) {
+    params.set("from", formatLocalDate(dates[0]));
+    params.set("to", formatLocalDate(dates[1]));
+  } else if (preset !== "24h") {
+    params.set("preset", preset);
+  }
+  const qs = params.toString();
+  window.history.replaceState(null, "", qs ? `?${qs}` : window.location.pathname);
 }
 
 export default function Home() {
+  const searchParams = useSearchParams();
   const sites = useApi<{ sites: string[] | null }>("get-sites");
-  const selectedSite = useSearchParams().get("site") || "";
-  const [[fromDate, toDate], setDates] = useState<[Date | null, Date | null]>([null, null]);
-  const [panels, setPanels] = useState<string[]>(["landing-exit", "funnel"]);
-  const scope = JSON.stringify([selectedSite, formatLocalDate(fromDate), formatLocalDate(toDate)]);
+
+  const [selectedSite, setSelectedSite] = useState<string>(() => searchParams.get("site") || "");
+  const [activeView, setActiveView] = useState<DashboardView>(() => initialView(searchParams));
+  const [dateState, setDateState] = useState<{
+    preset: DatePreset;
+    dates: [Date | null, Date | null];
+  }>(() => initialDateState(searchParams));
+  const [visibleSeries, setVisibleSeries] = useState<TrafficSeriesVisibility>(DEFAULT_TRAFFIC_SERIES);
+  const [refreshNonce, setRefreshNonce] = useState(0);
+  const [lastUpdatedLabel, setLastUpdatedLabel] = useState("");
+
+  useEffect(() => {
+    setVisibleSeries(loadSavedSeries());
+    setLastUpdatedLabel(formatClock(new Date()));
+  }, []);
+
+  const handleSiteChange = (site: string) => {
+    setSelectedSite(site);
+    syncUrlState(site, activeView, dateState.preset, dateState.dates);
+    setLastUpdatedLabel(formatClock(new Date()));
+  };
+
+  const handleViewChange = (view: DashboardView) => {
+    window.scrollTo({ top: 0, behavior: "instant" });
+    setActiveView(view);
+    syncUrlState(selectedSite, view, dateState.preset, dateState.dates);
+  };
+
+  const handlePresetChange = (preset: Exclude<DatePreset, "custom">) => {
+    const dates = presetDates(preset);
+    setDateState({ preset, dates });
+    syncUrlState(selectedSite, activeView, preset, dates);
+    setLastUpdatedLabel(formatClock(new Date()));
+  };
+
+  const handleDateChange = (dates: [Date | null, Date | null]) => {
+    if (!dates[0] || !dates[1]) {
+      handlePresetChange("24h");
+      return;
+    }
+    setDateState({ preset: "custom", dates });
+    syncUrlState(selectedSite, activeView, "custom", dates);
+    setLastUpdatedLabel(formatClock(new Date()));
+  };
+
+  const toggleSeries = (key: keyof TrafficSeriesVisibility) => {
+    setVisibleSeries(prev => {
+      const next = { ...prev, [key]: !prev[key] };
+      saveSeries(next);
+      return next;
+    });
+  };
+
+  const resetSeries = () => {
+    setVisibleSeries(DEFAULT_TRAFFIC_SERIES);
+    saveSeries(DEFAULT_TRAFFIC_SERIES);
+  };
+
+  const handleRefresh = () => {
+    setRefreshNonce(n => n + 1);
+    setLastUpdatedLabel(formatClock(new Date()));
+  };
+
+  const focusChart = (ensureActive = false) => {
+    if (ensureActive) {
+      setVisibleSeries(prev => {
+        if (prev.activeUsers) return prev;
+        const next = { ...prev, activeUsers: true };
+        saveSeries(next);
+        return next;
+      });
+    }
+    if (activeView !== "overview") {
+      handleViewChange("overview");
+    }
+    window.setTimeout(() => {
+      const el = document.getElementById("traffic-chart-card");
+      if (el) {
+        const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+        el.scrollIntoView({ behavior: reduceMotion ? "auto" : "smooth", block: "start" });
+        el.focus({ preventScroll: true });
+      }
+    }, 60);
+  };
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.metaKey || event.ctrlKey || event.altKey) return;
+      const target = event.target instanceof HTMLElement ? event.target : null;
+      if (
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable ||
+          target.closest(".ant-select-focused, .ant-picker-focused"))
+      ) {
+        return;
+      }
+      if (event.key === "1") handleViewChange("overview");
+      else if (event.key === "2") handleViewChange("timing");
+      else if (event.key === "3") handleViewChange("pages");
+      else if (event.key === "4") handleViewChange("audience");
+      else if (event.key === "r" || event.key === "R") handleRefresh();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  });
+
+  const [fromDate, toDate] = dateState.dates;
+  const scope = JSON.stringify([
+    selectedSite,
+    formatLocalDate(fromDate),
+    formatLocalDate(toDate),
+    refreshNonce,
+  ]);
 
   return (
-    <Layout style={{ minHeight: "100vh", background: "#f6f5f1" }}>
-      <a href="#main-content" className="skip-link">
-        Ugrás a tartalomhoz
-      </a>
-      <Header
-        sites={sites.data?.sites ?? []}
-        selectedSite={selectedSite}
-        onDateChange={setDates}
-      />
-      {sites.status === "error" && (
-        <Alert
-          type="error"
-          message="Hiba: A webhelyek listája nem tölthető be."
-          showIcon
-          style={{ maxWidth: 1440, width: "100%", margin: "12px auto 0" }}
-        />
-      )}
-      <Dashboard key={scope} {...{ selectedSite, fromDate, toDate, panels, setPanels }} />
-      <Footer />
-    </Layout>
+    <Dashboard
+      key={scope}
+      sites={sites.data?.sites ?? []}
+      sitesError={sites.status === "error"}
+      selectedSite={selectedSite}
+      onSiteChange={handleSiteChange}
+      activePreset={dateState.preset}
+      onPresetChange={handlePresetChange}
+      fromDate={fromDate}
+      toDate={toDate}
+      onDateChange={handleDateChange}
+      activeView={activeView}
+      onViewChange={handleViewChange}
+      visibleSeries={visibleSeries}
+      toggleSeries={toggleSeries}
+      resetSeries={resetSeries}
+      lastUpdatedLabel={lastUpdatedLabel}
+      onRefresh={handleRefresh}
+      focusChart={focusChart}
+    />
   );
 }
 
 interface DashboardProps {
+  sites: string[];
+  sitesError: boolean;
   selectedSite: string;
+  onSiteChange: (site: string) => void;
+  activePreset: DatePreset;
+  onPresetChange: (preset: Exclude<DatePreset, "custom">) => void;
   fromDate: Date | null;
   toDate: Date | null;
-  panels: string[];
-  setPanels: (keys: string[]) => void;
+  onDateChange: (dates: [Date | null, Date | null]) => void;
+  activeView: DashboardView;
+  onViewChange: (view: DashboardView) => void;
+  visibleSeries: TrafficSeriesVisibility;
+  toggleSeries: (key: keyof TrafficSeriesVisibility) => void;
+  resetSeries: () => void;
+  lastUpdatedLabel: string;
+  onRefresh: () => void;
+  focusChart: (ensureActive?: boolean) => void;
 }
 
-function Dashboard({ selectedSite, fromDate, toDate, panels, setPanels }: DashboardProps) {
+function Dashboard({
+  sites,
+  sitesError,
+  selectedSite,
+  onSiteChange,
+  activePreset,
+  onPresetChange,
+  fromDate,
+  toDate,
+  onDateChange,
+  activeView,
+  onViewChange,
+  visibleSeries,
+  toggleSeries,
+  resetSeries,
+  lastUpdatedLabel,
+  onRefresh,
+  focusChart,
+}: DashboardProps) {
   const [periods] = useState(() => comparisonPeriods(fromDate, toDate));
   const query = new URLSearchParams({ site: selectedSite, ...periods.current }).toString();
   const previous = new URLSearchParams({ site: selectedSite, ...periods.previous }).toString();
+  const graphUrl = (range: Period) =>
+    `graph?${new URLSearchParams({ site: selectedSite, ...range, intervals: String(periods.intervals) })}`;
+
+  const graph = useList<TrafficPoint>(graphUrl(periods.current));
+  const baseline = useList<TrafficPoint>(graphUrl(periods.previous));
+  const active = useApi<{ count: number }>(`active?${new URLSearchParams({ site: selectedSite })}`, "GET", 30_000);
+  const insights = useApi<InsightsData>(`statistics/insights?${query}`);
+  const alerts = useList<ArchetypeAlert>(`statistics/alerts?${query}`);
   const pages = useList<PageCount>(`sites?${query}`);
   const locations = useApi<{ locations: LocationData[] | null }>(`get-locations?${query}`);
 
-  const collapseItems: CollapseProps["items"] = [
-    {
-      key: "landing-exit",
-      label: "Belépési és kilépési oldalak",
-      children: <LandingPages query={query} />,
-    },
-    {
-      key: "funnel",
-      label: "Konverziós tölcsér és riasztások",
-      children: (
-        <Row gutter={[{ xs: 12, sm: 16, lg: 20 }, { xs: 12, sm: 16, lg: 20 }]}>
-          <Col xs={24} lg={14}>
+  const activeAvailable = active.status === "ready" && Number.isFinite(active.data?.count);
+  const activeCount = activeAvailable ? active.data.count : null;
+  const anomalyCount = insights.status === "ready" && Array.isArray(insights.data?.anomalies)
+    ? insights.data.anomalies.length
+    : 0;
+  const alertCount = alerts.status === "ready" ? alerts.data.length : 0;
+
+  const sessionsSpark = graph.status === "ready" ? graph.data.map(p => p.uniqueSessions) : [];
+  const activeSpark = graph.status === "ready"
+    ? graph.data.map(p => p.activeUsers).filter((v): v is number => typeof v === "number" && Number.isFinite(v))
+    : [];
+
+  return (
+    <WorkspaceShell
+      sites={sites}
+      selectedSite={selectedSite}
+      onSiteChange={onSiteChange}
+      activeView={activeView}
+      onViewChange={onViewChange}
+      activePreset={activePreset}
+      onPresetChange={onPresetChange}
+      fromDate={fromDate}
+      toDate={toDate}
+      onDateChange={onDateChange}
+      activeCount={activeCount}
+      activeStatus={active.status}
+      onFocusActive={() => focusChart(true)}
+      anomalyCount={anomalyCount}
+      alertCount={alertCount}
+      lastUpdatedLabel={lastUpdatedLabel}
+      onRefresh={onRefresh}
+    >
+      {sitesError && (
+        <Alert
+          type="error"
+          message="Hiba: A webhelyek listája nem tölthető be."
+          showIcon
+          style={{ marginBottom: 16 }}
+        />
+      )}
+
+      <section
+        id={`panel-${activeView}`}
+        role="tabpanel"
+        aria-labelledby={`tab-${activeView}`}
+      >
+        {activeView === "overview" && (
+          <>
+            <div className={styles.kpiGrid}>
+              <KpiMetricCard
+                title="Egyedi munkamenetek"
+                endpoint="traffic"
+                field="traffic"
+                query={query}
+                previous={previous}
+                sparkline={sessionsSpark}
+                sparkColorVar="--chart-sessions"
+                ariaLabel="Egyedi munkamenetek, ugrás a forgalmi grafikonhoz"
+                onClick={() => focusChart(false)}
+              />
+              <KpiMetricCard
+                title="Átlagos idő"
+                endpoint="time"
+                field="avgTimeSpent"
+                query={query}
+                previous={previous}
+                ariaLabel="Átlagos oldalidő, ugrás a Közönség és földrajz nézetre"
+                onClick={() => onViewChange("audience")}
+              />
+              <KpiMetricCard
+                title="Visszafordulás"
+                endpoint="bounce-rate"
+                field="bounceRate"
+                query={query}
+                previous={previous}
+                ariaLabel="Visszafordulási arány, ugrás az Oldalak és útvonalak nézetre"
+                onClick={() => onViewChange("pages")}
+              />
+              <ActiveKpiCard
+                status={active.status}
+                count={activeCount}
+                sparkline={activeSpark}
+                onClick={() => focusChart(true)}
+              />
+            </div>
+
+            <TrafficChart
+              current={periods.current}
+              previous={periods.previous}
+              site={selectedSite}
+              graph={graph}
+              baseline={baseline}
+              visibleSeries={visibleSeries}
+              onToggleSeries={toggleSeries}
+              onResetSeries={resetSeries}
+            />
+
+            {(anomalyCount > 0 || alertCount > 0) && (
+              <div className={styles.signalBar}>
+                <span className={styles.signalText}>
+                  {anomalyCount > 0 && `${formatInt(anomalyCount)} óránkénti eltérés`}
+                  {anomalyCount > 0 && alertCount > 0 && " · "}
+                  {alertCount > 0 && `${formatInt(alertCount)} elköteleződési riasztás`}
+                </span>
+                <div className={styles.signalActions}>
+                  {anomalyCount > 0 && (
+                    <Button size="small" onClick={() => onViewChange("timing")}>
+                      Forgalom és idő
+                    </Button>
+                  )}
+                  {alertCount > 0 && (
+                    <Button size="small" onClick={() => onViewChange("audience")}>
+                      Riasztások
+                    </Button>
+                  )}
+                </div>
+              </div>
+            )}
+
+            <Row gutter={[16, 16]} style={{ marginTop: 16 }}>
+              <Col xs={24} lg={12}>
+                <Card
+                  title="Legnépszerűbb oldalak"
+                  style={{ height: "100%" }}
+                  extra={
+                    <Button type="text" size="small" onClick={() => onViewChange("pages")}>
+                      Összes
+                    </Button>
+                  }
+                >
+                  <PageChart pages={pages} topFive />
+                </Card>
+              </Col>
+              <Col xs={24} lg={12}>
+                <Card
+                  title="Munkamenetek térképe"
+                  style={{ height: "100%" }}
+                  extra={
+                    <Button type="text" size="small" onClick={() => onViewChange("audience")}>
+                      Részletek
+                    </Button>
+                  }
+                >
+                  <Locations result={locations}>{rows => <MapComponent locations={rows} />}</Locations>
+                </Card>
+              </Col>
+            </Row>
+          </>
+        )}
+
+        {activeView === "timing" && (
+          <div className={styles.viewStack}>
+            <Card title="Óránkénti eltérések és hőtérkép">
+              {insights.status === "loading" ? (
+                <LoadState status="loading" />
+              ) : insights.status === "error" || !Array.isArray(insights.data?.heatmap) ? (
+                <Alert
+                  type="error"
+                  showIcon
+                  message="Nem sikerült betölteni a forgalmi elemzést."
+                  action={<Button onClick={onRefresh}>Újrapróbálkozás</Button>}
+                />
+              ) : (
+                <div className={styles.viewStack}>
+                  <Anomalies
+                    items={insights.data.anomalies}
+                    comparedHours={insights.data.comparedHours}
+                    hasTraffic={insights.data.heatmap.some(row => row.some(c => c > 0))}
+                  />
+                  <Heatmap rows={insights.data.heatmap} />
+                </div>
+              )}
+            </Card>
+            <TimeAnalysis query={query} />
+          </div>
+        )}
+
+        {activeView === "pages" && (
+          <div className={styles.viewStack}>
+            <Card title="Oldalak teljesítménye">
+              {insights.status !== "ready" || !Array.isArray(insights.data?.pages) ? (
+                <LoadState status={insights.status === "error" ? "error" : "loading"} />
+              ) : (
+                <Pages pages={insights.data.pages} previous={insights.data.previous} />
+              )}
+            </Card>
+            <LandingPages query={query} />
             <Card title="Konverziós tölcsér">
               <Funnel query={query} />
             </Card>
-          </Col>
-          <Col xs={24} lg={10}>
-            <Card title="Riasztások és elköteleződési eltérések">
-              <Alerts query={query} />
+            <Card title="Oldalak közötti átlépések">
+              <AverageJourney query={query} />
             </Card>
-          </Col>
-        </Row>
-      ),
-    },
-    {
-      key: "engagement",
-      label: "Elköteleződés és munkamenetcsoportok",
-      children: <Engagement query={query} />,
-    },
-    {
-      key: "archetypes",
-      label: "Munkamenetek viselkedési mintái",
-      children: <Archetypes query={query} />,
-    },
-    {
-      key: "time-analysis",
-      label: "Munkamenetek a hét napjai és a nap órái szerint",
-      children: <TimeAnalysis query={query} />,
-    },
-    {
-      key: "detailed-tables",
-      label: "Részletes forgalmi és földrajzi táblázatok",
-      children: (
-        <Row gutter={[{ xs: 12, sm: 16, lg: 20 }, { xs: 12, sm: 16, lg: 20 }]}>
-          <Col xs={24} lg={12}>
-            <Card title="Egyedi munkamenetek aloldalanként" style={{ height: "100%" }}>
-              <PageChart pages={pages} />
+            <Card title="Oldalváltások és kilépések">
+              {insights.status !== "ready" || !Array.isArray(insights.data?.journeys) ? (
+                <LoadState status={insights.status === "error" ? "error" : "loading"} />
+              ) : (
+                <Journeys journeys={insights.data.journeys} />
+              )}
             </Card>
-          </Col>
-          <Col xs={24} lg={12}>
-            <Card title="Egyedi munkamenetek városonként" style={{ height: "100%" }}>
-              <Locations result={locations}>
-                {rows => <StatisticsTable site={selectedSite} locations={rows} />}
-              </Locations>
-            </Card>
-          </Col>
-        </Row>
-      ),
-    },
-    {
-      key: "cohort-analysis",
-      label: "Munkamenetek heti megtartása",
-      children: <CohortAnalysis query={query} />,
-    },
-    {
-      key: "sankey-diagram",
-      label: "Oldalak közötti átlépések",
-      children: <AverageJourney query={query} />,
-    },
-  ];
+          </div>
+        )}
 
-  return (
-    <Content id="main-content" className="dashboard-shell">
-      <div style={{ marginBottom: 16 }}>
-        <Title
-          level={1}
-          style={{
-            fontSize: "clamp(1.35rem, 2.2vw, 1.7rem)",
-            margin: "0 0 4px",
-            overflowWrap: "anywhere",
-            letterSpacing: "-0.015em",
-            color: "#18202c",
-          }}
-        >
-          Pillanatkép: {selectedSite || "Összes webhely"}
-        </Title>
-        <p style={{ margin: 0, fontSize: 13, color: "#4d5a6b" }}>
-          {formatPeriodSummary(periods.current)}
-        </p>
-      </div>
-      <Row gutter={[{ xs: 12, sm: 16, lg: 20 }, { xs: 12, sm: 16, lg: 20 }]}>
-        <Metric title="Egyedi munkamenetek" endpoint="traffic" field="traffic" query={query} previous={previous} />
-        <Metric title="Oldalon töltött átlagos idő (perc)" endpoint="time" field="avgTimeSpent" query={query} previous={previous} />
-        <Metric title="Visszafordulási arány (%)" endpoint="bounce-rate" field="bounceRate" query={query} previous={previous} />
-        <ActiveSessions site={selectedSite} />
-      </Row>
-      <TrafficChart site={selectedSite} {...periods} />
-      <Insights query={query} />
-      <Row gutter={[{ xs: 12, sm: 16, lg: 20 }, { xs: 12, sm: 16, lg: 20 }]} style={{ marginTop: 20 }}>
-        <Col xs={24} lg={12}>
-          <Card title="Munkamenetek földrajzi eloszlása" style={{ height: "100%" }}>
-            <Locations result={locations}>{rows => <MapComponent locations={rows} />}</Locations>
-          </Card>
-        </Col>
-        <Col xs={24} lg={12}>
-          <Card title="Top 5 oldal egyedi munkamenetek szerint" style={{ height: "100%" }}>
-            <PageChart pages={pages} topFive />
-          </Card>
-        </Col>
-      </Row>
-      <Divider style={{ marginTop: 40, marginBottom: 20, borderColor: "#e2e0d8" }}>
-        <Title level={2} style={{ fontSize: "1.15rem", margin: 0, color: "#18202c" }}>
-          Részletes elemzések
-        </Title>
-      </Divider>
-      <Collapse
-        ghost
-        activeKey={panels}
-        onChange={keys => setPanels(Array.isArray(keys) ? keys : [keys])}
-        accordion={false}
-        destroyOnHidden={true}
-        items={collapseItems}
-      />
-    </Content>
+        {activeView === "audience" && (
+          <div className={styles.viewStack}>
+            {alerts.status !== "ready" ? <LoadState status={alerts.status} /> :
+              alertCount > 0 && <Alerts alerts={alerts.data} />}
+            <Row gutter={[16, 16]}>
+              <Col xs={24} xl={15}>
+                <Card title="Munkamenetek térképe" style={{ height: "100%" }}>
+                  <Locations result={locations}>{rows => <MapComponent locations={rows} />}</Locations>
+                </Card>
+              </Col>
+              <Col xs={24} xl={9}>
+                <Card title="Városok szerint" style={{ height: "100%" }}>
+                  <Locations result={locations}>
+                    {rows => <StatisticsTable site={selectedSite} locations={rows} />}
+                  </Locations>
+                </Card>
+              </Col>
+            </Row>
+            <Engagement query={query} />
+            <Archetypes query={query} />
+            <Card title="Heti megtartás">
+              <CohortAnalysis query={query} />
+            </Card>
+          </div>
+        )}
+      </section>
+    </WorkspaceShell>
   );
 }
 
-type MetricProps = {
+function MiniSparkline({ values, colorVar }: { values: number[]; colorVar: string }) {
+  if (values.length < 2) return null;
+  const max = Math.max(...values, 1);
+  const w = 80;
+  const h = 26;
+  const pad = 2;
+  const points = values
+    .map((val, idx) => {
+      const x = pad + (idx / (values.length - 1)) * (w - pad * 2);
+      const y = h - pad - (val / max) * (h - pad * 2);
+      return `${x.toFixed(1)},${y.toFixed(1)}`;
+    })
+    .join(" ");
+  return (
+    <svg
+      className={styles.sparkline}
+      viewBox={`0 0 ${w} ${h}`}
+      width={w}
+      height={h}
+      aria-hidden="true"
+    >
+      <polyline
+        fill="none"
+        stroke={`var(${colorVar})`}
+        strokeWidth="1.75"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        points={points}
+      />
+    </svg>
+  );
+}
+
+function KpiMetricCard({
+  title,
+  endpoint,
+  field,
+  query,
+  previous,
+  sparkline,
+  sparkColorVar,
+  ariaLabel,
+  onClick,
+}: {
   title: string;
   endpoint: string;
   field: string;
   query: string;
   previous: string;
-};
-
-function Metric({ title, endpoint, field, query, previous }: MetricProps) {
+  sparkline?: number[];
+  sparkColorVar?: string;
+  ariaLabel: string;
+  onClick: () => void;
+}) {
   const current = useApi<Record<string, number>>(`${endpoint}?${query}`);
   const baseline = useApi<Record<string, number>>(`${endpoint}?${previous}`);
-  const value = current.data?.[field];
-  const prior = baseline.data?.[field];
-  const delta = value !== undefined && prior !== undefined && prior > 0 ? (value - prior) / prior * 100 : null;
-  const color = !delta ? "#4d5a6b" : (delta > 0) !== (field === "bounceRate") ? "#146343" : "#a61d24";
-  const valueColor = current.status !== "loading" && !Number.isFinite(value)
-    ? "#a61d24"
-    : !delta
-      ? "#18202c"
-      : color;
+  const value = current.status === "ready" ? current.data?.[field] : undefined;
+  const prior = baseline.status === "ready" ? baseline.data?.[field] : undefined;
+  const delta = value !== undefined && prior !== undefined && prior > 0 ? ((value - prior) / prior) * 100 : null;
+  const isPositive = delta !== null && delta !== 0 && (delta > 0) !== (field === "bounceRate");
+  const isNegative = delta !== null && delta !== 0 && (delta > 0) === (field === "bounceRate");
+
+  const valueText =
+    current.status === "loading"
+      ? "…"
+      : Number.isFinite(value)
+        ? field === "traffic"
+          ? formatInt(value as number)
+          : formatDecimal(value as number, 1)
+        : "–";
 
   return (
-    <Col xs={24} sm={12} lg={6}>
-      <Card style={{ height: "100%" }}>
-        <Statistic
-          title={title}
-          value={Number.isFinite(value) ? value : "–"}
-          precision={field === "traffic" ? 0 : 1}
-          decimalSeparator=","
-          groupSeparator=" "
-          loading={current.status === "loading"}
-          valueStyle={{ color: valueColor }}
-        />
-        {current.status !== "loading" && (
-          <div style={{ fontSize: 13, marginTop: 4, color: !Number.isFinite(value) ? "#a61d24" : color }}>
-            {!Number.isFinite(value) ? "Hiba: Az adat nem tölthető be." :
-              baseline.status === "loading" ? "Összehasonlítás betöltése…" :
-              !Number.isFinite(prior) ? "Hiba: Az előző időszak nem tölthető be." :
-              delta === null ? "Előző időszak: 0" : (
-                <>
-                  {delta !== 0 && <span aria-hidden="true">{delta > 0 ? "▲ " : "▼ "}</span>}
-                  {`${formatSignedPercent(delta, 1)} az előző időszakhoz képest`}
-                </>
-              )}
-          </div>
-        )}
-      </Card>
-    </Col>
+    <button type="button" onClick={onClick} className={styles.kpiCard} aria-label={ariaLabel}>
+      <div className={styles.kpiHeader}>
+        <span className={styles.kpiTitle}>{title}</span>
+        <span className={styles.kpiChevron} aria-hidden="true">›</span>
+      </div>
+      <div className={styles.kpiMain}>
+        <div className={styles.kpiValue}>
+          {valueText}
+          {Number.isFinite(value) && (field === "avgTimeSpent" ? <small> perc</small> : field === "bounceRate" ? "%" : null)}
+        </div>
+        {sparkline && sparkColorVar && <MiniSparkline values={sparkline} colorVar={sparkColorVar} />}
+      </div>
+      <div
+        className={styles.kpiDelta}
+        style={{
+          color:
+            current.status !== "loading" && !Number.isFinite(value)
+              ? "var(--semantic-error)"
+              : isPositive
+                ? "var(--semantic-success)"
+                : isNegative
+                  ? "var(--semantic-error)"
+                  : "var(--text-secondary)",
+        }}
+      >
+        {current.status === "loading"
+          ? "Betöltés…"
+          : !Number.isFinite(value)
+            ? "Adathiba"
+            : baseline.status === "loading"
+              ? "Összehasonlítás…"
+              : !Number.isFinite(prior)
+                ? "Előző időszak hiba"
+                : delta === null
+                  ? "Előző: 0"
+                  : (
+                    <span title="Változás az előző időszakhoz képest">
+                      {formatSignedPercent(delta, 1)}
+                      <span className={styles.comparison}> az előzőhöz képest</span>
+                    </span>
+                  )}
+      </div>
+    </button>
   );
 }
 
-function ActiveSessions({ site }: { site: string }) {
-  const active = useApi<{ count: number }>(`active?${new URLSearchParams({ site })}`, "GET", 30_000);
-  const available = Number.isFinite(active.data?.count);
-  const failed = active.status !== "loading" && !available;
+function ActiveKpiCard({
+  status,
+  count,
+  sparkline,
+  onClick,
+}: {
+  status: "loading" | "ready" | "error";
+  count: number | null;
+  sparkline: number[];
+  onClick: () => void;
+}) {
+  const failed = status === "error" || (status === "ready" && count === null);
   return (
-    <Col xs={24} sm={12} lg={6}>
-      <Card style={{ height: "100%" }}>
-        <Statistic
-          title="Aktív egyedi munkamenetek"
-          decimalSeparator=","
-          groupSeparator=" "
-          loading={active.status === "loading"}
-          value={available ? active.data?.count : "–"}
-          valueStyle={{ color: failed ? "#a61d24" : "#0f4c81" }}
-        />
-        <div style={{ fontSize: 13, marginTop: 4, color: failed ? "#a61d24" : "#4d5a6b" }}>
-          {failed ? "Hiba: A frissítés nem sikerült." : "Az utolsó 5 percben"}
+    <button
+      type="button"
+      onClick={onClick}
+      className={styles.kpiCard}
+      aria-label="Aktív munkamenetek, ugrás a forgalmi grafikon aktív görbéjéhez"
+    >
+      <div className={styles.kpiHeader}>
+        <span className={styles.kpiTitle}>Aktív most</span>
+        <span className={styles.kpiChevron} aria-hidden="true">›</span>
+      </div>
+      <div className={styles.kpiMain}>
+        <div className={`${styles.kpiValue} ${failed ? styles.kpiValueNegative : styles.kpiValueBrand}`}>
+          {status === "loading" ? "…" : count !== null ? formatInt(count) : "–"}
         </div>
-      </Card>
-    </Col>
+        <MiniSparkline values={sparkline} colorVar="--chart-active" />
+      </div>
+      <div
+        className={styles.kpiDelta}
+        style={{ color: failed ? "var(--semantic-error)" : "var(--text-secondary)" }}
+      >
+        {failed ? "Frissítési hiba" : "30 mp-enként frissül"}
+      </div>
+    </button>
   );
 }
 
 type PageCount = { page: string; count: number };
 
 function PageChart({ pages, topFive }: { pages: Result<PageCount[]>; topFive?: boolean }) {
+  const { colors, tick, axisLine } = useChartTheme();
   const small = !Grid.useBreakpoint().sm;
   if (pages.status !== "ready") return <LoadState status={pages.status} />;
   if (!pages.data.length) return <Empty description="Nincs megjeleníthető oldal." />;
   const rows = topFive ? [...pages.data].sort((a, b) => b.count - a.count).slice(0, 5) : pages.data;
   return (
     <>
-      <ChartLegend items={[{ color: CHART_COLORS.primary, label: "Egyedi munkamenetek", kind: "bar" }]} />
-      <ResponsiveContainer width="100%" height={360}>
+      <ChartLegend items={[{ color: colors.primary, label: "Egyedi munkamenetek", kind: "bar" }]} />
+      <ResponsiveContainer width="100%" height={320}>
         <BarChart layout="vertical" data={rows} margin={{ top: 4, right: 12 }}>
-          <CartesianGrid strokeDasharray="3 3" horizontal={false} stroke={CHART_COLORS.grid} />
-          <XAxis type="number" allowDecimals={false} axisLine={CHART_AXIS_LINE} tickLine={false} tick={CHART_TICK} />
+          <CartesianGrid strokeDasharray="3 3" horizontal={false} stroke={colors.grid} />
+          <XAxis type="number" allowDecimals={false} axisLine={axisLine} tickLine={false} tick={tick} />
           <YAxis
             dataKey="page"
             type="category"
             width={small ? 88 : 130}
-            axisLine={CHART_AXIS_LINE}
+            axisLine={axisLine}
             tickLine={false}
-            tick={CHART_TICK}
+            tick={tick}
           />
           <RechartsTooltip
             content={({ active, payload }) => {
@@ -345,17 +744,17 @@ function PageChart({ pages, topFive }: { pages: Result<PageCount[]>; topFive?: b
               return (
                 <ChartTooltipCard
                   title={point.page || "/"}
-                  rows={[{ label: "Egyedi munkamenetek", value: formatInt(point.count), color: CHART_COLORS.primary }]}
+                  rows={[{ label: "Egyedi munkamenetek", value: formatInt(point.count), color: colors.primary }]}
                 />
               );
             }}
           />
           <Bar
             dataKey="count"
-            fill={CHART_COLORS.primary}
+            fill={colors.primary}
             name="Egyedi munkamenetek"
-            radius={[0, 4, 4, 0]}
-            maxBarSize={32}
+            radius={[0, 6, 6, 0]}
+            maxBarSize={28}
             isAnimationActive={false}
           />
         </BarChart>
