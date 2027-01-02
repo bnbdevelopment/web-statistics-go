@@ -30,13 +30,13 @@ const characteristicLabels: Record<string, string> = {
 const ArchetypeIcon = ({ name }: { name: string }) => {
   switch (name) {
     case "Célirányos Látogató":
-      return <AimOutlined aria-hidden="true" style={{ fontSize: 20, color: "#0f4c81" }} />;
+      return <AimOutlined aria-hidden="true" style={{ fontSize: 20, color: "var(--brand-primary)" }} />;
     case "Elmélyült Böngésző":
-      return <ClockCircleOutlined aria-hidden="true" style={{ fontSize: 20, color: "#146343" }} />;
+      return <ClockCircleOutlined aria-hidden="true" style={{ fontSize: 20, color: "var(--semantic-success)" }} />;
     case "Frusztrált vagy Céltalan":
-      return <RetweetOutlined aria-hidden="true" style={{ fontSize: 20, color: "#a61d24" }} />;
+      return <RetweetOutlined aria-hidden="true" style={{ fontSize: 20, color: "var(--semantic-error)" }} />;
     default:
-      return <UserOutlined aria-hidden="true" style={{ fontSize: 20, color: "#4d5a6b" }} />;
+      return <UserOutlined aria-hidden="true" style={{ fontSize: 20, color: "var(--text-secondary)" }} />;
   }
 };
 
@@ -50,9 +50,9 @@ const Archetypes = ({ query }: { query: string }) => {
   }
 
   return (
-    <Row gutter={[{ xs: 12, sm: 16, lg: 20 }, { xs: 12, sm: 16, lg: 20 }]}>
+    <Row gutter={[16, 16]}>
       {archetypes.map((archetype) => (
-        <Col xs={24} sm={12} xl={6} key={archetype.name}>
+        <Col xs={24} md={archetypes.length === 1 ? 24 : 12} xl={24 / archetypes.length} key={archetype.name}>
           <Card
             title={
               <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
@@ -61,7 +61,7 @@ const Archetypes = ({ query }: { query: string }) => {
               </div>
             }
             style={{ height: "100%" }}
-            extra={<strong style={{ color: "#0f4c81" }}>{formatPercent(archetype.percentage, 1)}</strong>}
+            extra={<strong style={{ color: "var(--brand-primary)" }}>{formatPercent(archetype.percentage, 1)}</strong>}
           >
             <List
               dataSource={archetype.characteristics}

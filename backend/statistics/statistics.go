@@ -25,15 +25,21 @@ func GetUsers(start, end time.Time, site string) int {
 func GetLocations(start, end time.Time, site string) ([]structs.LocationQueryResult, error) {
 	var results []structs.LocationQueryResult
 	window := Window{Site: site, From: start, To: end}
-	err := window.metrics(context.Background(), database.Session).
-		Select("city, latitude, longitude, COUNT(DISTINCT (site,session_id)) AS user_count").
-		Where("city != ''").Group("city, latitude, longitude").Scan(&results).Error
+	// A session may change networks. Attribute it to its first usable location in the window.
+	positions := window.metrics(context.Background(), database.Session).
+		Select("DISTINCT ON (site, session_id) city, latitude, longitude").
+		Where("city != '' AND latitude BETWEEN -90 AND 90 AND longitude BETWEEN -180 AND 180").
+		Order("site, session_id, timestamp, id")
+	err := database.Session.Table("(?) AS positions", positions).
+		Select("city, latitude, longitude, COUNT(*) AS user_count").
+		Group("city, latitude, longitude").
+		Order("user_count DESC, city, latitude, longitude").Scan(&results).Error
 	return results, err
 }
 
 func ActiveUsers(page string) int64 {
 	now := time.Now()
-	window := Window{Site: page, From: now.Add(-5 * time.Minute), To: now}
+	window := Window{Site: page, From: now.Add(-activeSessionWindow), To: now}
 	count, _ := window.Sessions(context.Background(), database.Session)
 	return count
 }
@@ -97,6 +103,8 @@ type TrafficStat struct {
 	Timestamp      string `json:"timestamp"`
 	UniqueSessions int    `json:"uniqueSessions"`
 	TotalRequests  int    `json:"totalRequests"`
+	ActiveUsers    int    `json:"activeUsers"`
+	PeakActiveAt   string `json:"peakActiveAt,omitempty"`
 }
 
 // DB model for your traffic table
@@ -139,7 +147,7 @@ func GetActiveUsers(c *gin.Context) {
 		return
 	}
 	if c.Query("from") == "" {
-		window.From = window.To.Add(-5 * time.Minute)
+		window.From = window.To.Add(-activeSessionWindow)
 	}
 	count, err := window.Sessions(c.Request.Context(), database.Session)
 	if err != nil {

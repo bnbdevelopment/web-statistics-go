@@ -2,6 +2,7 @@ package server
 
 import (
 	"encoding/json"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -10,6 +11,7 @@ import (
 
 	"statistics/database"
 	"statistics/statistics"
+	"statistics/structs"
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/driver/postgres"
@@ -109,6 +111,125 @@ func TestDashboardFilters(t *testing.T) {
 	}
 }
 
+func TestGraphActiveUsersPeak(t *testing.T) {
+	useMetricsFixture(t)
+	if err := database.Session.Exec(`INSERT INTO pg_temp.web_metrics (site,session_id,page,timestamp) VALUES
+ ('peak-a.hu','lookback','/p','2022-05-01 11:58:00Z'),
+ ('peak-a.hu','b0-a','/p','2022-05-01 12:01:00Z'),
+ ('peak-a.hu','b0-chain','/p','2022-05-01 12:10:00Z'),
+ ('peak-a.hu','b0-chain','/p','2022-05-01 12:13:00Z'),
+ ('peak-a.hu','b0-chain','/p','2022-05-01 12:16:00Z'),
+ ('peak-a.hu','b0-b','/p','2022-05-01 12:17:00Z'),
+ ('peak-a.hu','b0-c','/p','2022-05-01 12:18:00Z'),
+ ('peak-a.hu','b0-c','/p','2022-05-01 12:18:00Z'),
+ ('peak-a.hu','b1-first','/p','2022-05-01 13:00:00Z'),
+ ('peak-a.hu','b1-second','/p','2022-05-01 13:05:00Z'),
+ ('peak-a.hu','b1-carry','/p','2022-05-01 13:58:00Z'),
+ ('peak-a.hu','shared-peak','/p','2022-05-01 16:10:00Z'),
+ ('peak-b.hu','shared-peak','/p','2022-05-01 16:11:00Z')`).Error; err != nil {
+		t.Fatal(err)
+	}
+	r := gin.New()
+	r.GET("/graph", statistics.GetTrafficStats)
+
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/graph?site=peak-a.hu&from=2022-05-01T12:00:00Z&to=2022-05-01T17:00:00Z&intervals=5", nil))
+	if w.Code != http.StatusOK {
+		t.Fatalf("status %d: %s", w.Code, w.Body)
+	}
+	var rows []statistics.TrafficStat
+	if err := json.Unmarshal(w.Body.Bytes(), &rows); err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 5 {
+		t.Fatalf("got %d buckets, want 5: %s", len(rows), w.Body)
+	}
+	want := []struct {
+		interval, uniqueSessions, totalRequests, activeUsers int
+		peakActiveAt                                         string
+	}{
+		{0, 4, 7, 3, "2022-05-01T12:18:00Z"},
+		{1, 3, 3, 1, "2022-05-01T13:00:00Z"},
+		{2, 0, 0, 1, "2022-05-01T14:00:00Z"},
+		{3, 0, 0, 0, ""},
+		{4, 1, 1, 1, "2022-05-01T16:10:00Z"},
+	}
+	for i, exp := range want {
+		got := rows[i]
+		if got.Interval != exp.interval || got.UniqueSessions != exp.uniqueSessions ||
+			got.TotalRequests != exp.totalRequests || got.ActiveUsers != exp.activeUsers ||
+			got.PeakActiveAt != exp.peakActiveAt {
+			t.Errorf("bucket %d: got %+v, want %+v", i, got, exp)
+		}
+	}
+	var rawRows []map[string]any
+	if err := json.Unmarshal(w.Body.Bytes(), &rawRows); err != nil {
+		t.Fatal(err)
+	}
+	if _, exists := rawRows[3]["peakActiveAt"]; exists {
+		t.Errorf("empty bucket 3 should omit peakActiveAt: %v", rawRows[3])
+	}
+
+	// Lookback session from 11:58Z overlaps b0-a at 12:01Z.
+	w = httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/graph?site=peak-a.hu&from=2022-05-01T12:00:00Z&to=2022-05-01T12:06:00Z&intervals=1", nil))
+	if w.Code != http.StatusOK {
+		t.Fatalf("lookback status %d: %s", w.Code, w.Body)
+	}
+	var lookbackRows []statistics.TrafficStat
+	if err := json.Unmarshal(w.Body.Bytes(), &lookbackRows); err != nil {
+		t.Fatal(err)
+	}
+	if len(lookbackRows) != 1 || lookbackRows[0].ActiveUsers != 2 || lookbackRows[0].PeakActiveAt != "2022-05-01T12:01:00Z" {
+		t.Errorf("lookback bucket: got %+v", lookbackRows)
+	}
+
+	// Shared session_id across different sites counts as 2 concurrently active sessions.
+	w = httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/graph?from=2022-05-01T12:00:00Z&to=2022-05-01T17:00:00Z&intervals=5", nil))
+	if w.Code != http.StatusOK {
+		t.Fatalf("all-sites status %d: %s", w.Code, w.Body)
+	}
+	var allRows []statistics.TrafficStat
+	if err := json.Unmarshal(w.Body.Bytes(), &allRows); err != nil {
+		t.Fatal(err)
+	}
+	if len(allRows) != 5 || allRows[4].UniqueSessions != 2 || allRows[4].ActiveUsers != 2 || allRows[4].PeakActiveAt != "2022-05-01T16:11:00Z" {
+		t.Errorf("cross-site bucket 4: got %+v", allRows)
+	}
+}
+
+func TestFaviconValidation(t *testing.T) {
+	for _, raw := range []string{"", "localhost", "127.0.0.1", "10.0.0.1", "http://192.168.1.5/test", "foo.local", "foo.internal", "https://user:pass@example.com", "not-a-domain"} {
+		if _, ok := normalizePublicHost(raw); ok {
+			t.Errorf("expected normalizePublicHost(%q) to reject", raw)
+		}
+	}
+	for _, raw := range []string{"example.hu", "https://Example.HU/page", "sub.domain.hu:8443"} {
+		if _, ok := normalizePublicHost(raw); !ok {
+			t.Errorf("expected normalizePublicHost(%q) to accept", raw)
+		}
+	}
+	for _, ip := range []string{"127.0.0.1", "10.0.0.1", "172.16.0.1", "192.168.1.1", "100.64.0.1", "169.254.1.1", "::1"} {
+		if isPublicIP(net.ParseIP(ip)) {
+			t.Errorf("expected isPublicIP(%q) == false", ip)
+		}
+	}
+	if !isPublicIP(net.ParseIP("93.184.216.34")) {
+		t.Error("expected public IPv4 to be allowed")
+	}
+
+	r := gin.New()
+	registerRoutes(r, "/api")
+	for _, site := range []string{"", "127.0.0.1", "localhost", "unknown.example.hu"} {
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/favicon?site="+site, nil))
+		if w.Code != http.StatusNotFound {
+			t.Errorf("favicon?site=%q returned %d, want 404", site, w.Code)
+		}
+	}
+}
+
 func TestGraphRejectsInvalidBuckets(t *testing.T) {
 	r := gin.New()
 	r.GET("/graph", statistics.GetTrafficStats)
@@ -121,10 +242,39 @@ func TestGraphRejectsInvalidBuckets(t *testing.T) {
 	}
 }
 
+func TestLocationsCountFirstMappedPositionPerSiteSession(t *testing.T) {
+	useMetricsFixture(t)
+	if err := database.Session.Exec(`ALTER TABLE pg_temp.web_metrics
+		ADD city text, ADD latitude float, ADD longitude float`).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := database.Session.Exec(`INSERT INTO pg_temp.web_metrics (site,session_id,timestamp,city,latitude,longitude) VALUES
+		('a.hu','s','2026-01-01 11:00Z','Szeged',46,20),
+		('a.hu','s','2026-01-02 10:00Z','Szeged',NULL,20),
+		('a.hu','s','2026-01-02 11:00Z','Budapest',47,19),
+		('a.hu','s','2026-01-02 11:00Z','Szeged',46,20),
+		('a.hu','s','2026-01-02 12:00Z','Budapest',47,19),
+		('a.hu','invalid','2026-01-02 12:00Z','Szeged',99,20),
+		('b.hu','s','2026-01-02 13:00Z','Budapest',47,19)`).Error; err != nil {
+		t.Fatal(err)
+	}
+	r := gin.New()
+	r.GET("/get-locations", getLocations)
+	for site, count := range map[string]int{"": 2, "a.hu": 1} {
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, httptest.NewRequest("GET", "/get-locations?from=2026-01-02&to=2026-01-02&site="+site, nil))
+		var body struct{ Locations []structs.LocationQueryResult }
+		if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil || len(body.Locations) != 1 ||
+			body.Locations[0].City != "Budapest" || body.Locations[0].UserCount != count {
+			t.Errorf("site %q: expected %d sessions in Budapest, got %s", site, count, w.Body)
+		}
+	}
+}
+
 func TestDashboardPeriodBoundaries(t *testing.T) {
 	useMetricsFixture(t)
 	if err := database.Session.Exec(`ALTER TABLE pg_temp.web_metrics
-		ADD city text DEFAULT 'Budapest', ADD latitude float, ADD longitude float`).Error; err != nil {
+		ADD city text DEFAULT 'Budapest', ADD latitude float DEFAULT 47, ADD longitude float DEFAULT 19`).Error; err != nil {
 		t.Fatal(err)
 	}
 	if err := database.Session.Exec(`INSERT INTO pg_temp.web_metrics (site,session_id,page,timestamp) VALUES
@@ -146,7 +296,7 @@ func TestDashboardPeriodBoundaries(t *testing.T) {
 			path, want string
 		}{
 			{"/traffic", `{"traffic":2}`},
-			{"/get-locations", `{"locations":[{"City":"Budapest","Latitude":0,"Longitude":0,"UserCount":2}]}`},
+			{"/get-locations", `{"locations":[{"City":"Budapest","Latitude":47,"Longitude":19,"UserCount":2}]}`},
 			{"/active", `{"count":2}`},
 			{"/time", `{"avgTimeSpent":1}`},
 			{"/bounce-rate", `{"bounceRate":50}`},

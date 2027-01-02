@@ -1,8 +1,9 @@
 "use client";
 import { Card, Col, Row, Table, Typography, Progress, Button, Empty } from "antd";
 import type { TableProps } from "antd";
-import { DownloadOutlined, LoginOutlined, LogoutOutlined } from "@ant-design/icons";
+import { DownloadOutlined } from "@ant-design/icons";
 import { formatInt, formatPercent } from "@/utils/format";
+import CopyPathButton from "../CopyPathButton";
 import { LoadState, useList } from "../useApi";
 
 const { Text } = Typography;
@@ -26,13 +27,18 @@ interface Props {
 
 const landingColumns: TableProps<LandingPageStat>["columns"] = [
   {
-    title: "Belépési oldal",
+    title: "Oldal",
     dataIndex: "page",
     key: "page",
-    render: (text: string) => <Text strong>{text || "/"}</Text>,
+    render: (text: string) => (
+      <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
+        <Text strong className="mono" style={{ overflowWrap: "anywhere" }}>{text || "/"}</Text>
+        <CopyPathButton path={text || "/"} />
+      </span>
+    ),
   },
   {
-    title: "Egyedi munkamenetek",
+    title: "Munkamenet",
     dataIndex: "sessions",
     key: "sessions",
     align: "right",
@@ -48,21 +54,21 @@ const landingColumns: TableProps<LandingPageStat>["columns"] = [
     sorter: (a, b) => a.bounces - b.bounces,
   },
   {
-    title: "Visszafordulási arány",
+    title: "Arány",
     dataIndex: "bounceRate",
     key: "bounceRate",
     sorter: (a, b) => a.bounceRate - b.bounceRate,
     render: (rate: number) => {
-      let color = "#146343";
-      if (rate > 60) color = "#a61d24";
-      else if (rate > 35) color = "#8a4f00";
+      let color = "var(--semantic-success)";
+      if (rate > 60) color = "var(--semantic-error)";
+      else if (rate > 35) color = "var(--semantic-warning)";
       return (
         <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
           <Progress
             percent={rate}
             size="small"
             strokeColor={color}
-            style={{ width: 80, margin: 0 }}
+            style={{ width: 44, margin: 0 }}
             showInfo={false}
           />
           <span style={{ color }}>{formatPercent(rate, 1)}</span>
@@ -77,7 +83,12 @@ const exitColumns: TableProps<ExitPageStat>["columns"] = [
     title: "Kilépési oldal",
     dataIndex: "page",
     key: "page",
-    render: (text: string) => <Text strong>{text || "/"}</Text>,
+    render: (text: string) => (
+      <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
+        <Text strong className="mono" style={{ overflowWrap: "anywhere" }}>{text || "/"}</Text>
+        <CopyPathButton path={text || "/"} />
+      </span>
+    ),
   },
   {
     title: "Kilépések száma",
@@ -88,12 +99,12 @@ const exitColumns: TableProps<ExitPageStat>["columns"] = [
     sorter: (a, b) => a.exits - b.exits,
   },
   {
-    title: "Az összes kilépés aránya",
+    title: "Részesedés",
     dataIndex: "exitRate",
     key: "exitRate",
     align: "right",
     sorter: (a, b) => a.exitRate - b.exitRate,
-    render: (rate: number) => <strong style={{ color: "#18202c" }}>{formatPercent(rate, 1)}</strong>,
+    render: (rate: number) => <strong style={{ color: "var(--text-primary)" }}>{formatPercent(rate, 1)}</strong>,
   },
 ];
 
@@ -119,15 +130,11 @@ export default function LandingPages({ query }: Props) {
   };
 
   return (
-    <Row gutter={[{ xs: 12, sm: 16, lg: 20 }, { xs: 12, sm: 16, lg: 20 }]}>
-      <Col xs={24} lg={12}>
+    <Row gutter={[16, 16]}>
+      <Col xs={24} xl={13}>
         <Card
-          title={
-            <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-              <LoginOutlined aria-hidden="true" style={{ color: "#0f4c81" }} />
-              <span>Belépési oldalak és visszafordulás</span>
-            </div>
-          }
+          style={{ height: "100%" }}
+          title="Belépési oldalak és visszafordulás"
           extra={
             <Button
               icon={<DownloadOutlined aria-hidden="true" />}
@@ -135,7 +142,7 @@ export default function LandingPages({ query }: Props) {
               disabled={!landingPages.length}
               onClick={() => exportCSV(landingPages, "landing_pages")}
             >
-              CSV letöltése
+              CSV
             </Button>
           }
         >
@@ -147,21 +154,17 @@ export default function LandingPages({ query }: Props) {
               columns={landingColumns}
               dataSource={landingPages}
               rowKey="page"
-              pagination={{ pageSize: 5 }}
+              pagination={{ pageSize: 5, hideOnSinglePage: true, responsive: true }}
               size="small"
             />
           )}
         </Card>
       </Col>
 
-      <Col xs={24} lg={12}>
+      <Col xs={24} xl={11}>
         <Card
-          title={
-            <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-              <LogoutOutlined aria-hidden="true" style={{ color: "#8a4f00" }} />
-              <span>Kilépési oldalak</span>
-            </div>
-          }
+          style={{ height: "100%" }}
+          title="Kilépési oldalak"
           extra={
             <Button
               icon={<DownloadOutlined aria-hidden="true" />}
@@ -169,7 +172,7 @@ export default function LandingPages({ query }: Props) {
               disabled={!exitPages.length}
               onClick={() => exportCSV(exitPages, "exit_pages")}
             >
-              CSV letöltése
+              CSV
             </Button>
           }
         >
@@ -181,7 +184,7 @@ export default function LandingPages({ query }: Props) {
               columns={exitColumns}
               dataSource={exitPages}
               rowKey="page"
-              pagination={{ pageSize: 5 }}
+              pagination={{ pageSize: 5, hideOnSinglePage: true, responsive: true }}
               size="small"
             />
           )}

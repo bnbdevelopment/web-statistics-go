@@ -1,8 +1,12 @@
 "use client";
-import React, { useEffect, useMemo } from "react";
-import dynamic from "next/dynamic";
+
+import { useEffect, useMemo } from "react";
+import { DomUtil, latLngBounds, tooltip, type LeafletMouseEvent } from "leaflet";
+import { MapContainer, TileLayer, useMap } from "react-leaflet";
 import "leaflet/dist/leaflet.css";
-import type * as Leaflet from "leaflet";
+import { formatInt } from "@/utils/format";
+import { sessionHeat } from "@/utils/sessionHeat";
+import styles from "./Map.module.css";
 
 export interface LocationData {
   City: string;
@@ -11,116 +15,123 @@ export interface LocationData {
   UserCount: number;
 }
 
-const MapContent = dynamic(
-  async () => {
-    const { MapContainer, TileLayer, useMap } = await import("react-leaflet");
-    const L = (await import("leaflet")) as typeof Leaflet;
-    if (typeof window !== "undefined") {
-      if (!L.heatLayer) {
-        await import("leaflet.heat");
+const colors = ["#6054ec", "#9044ff", "#da48bd", "#ff7355", "#ffcc52"];
+const fitOptions = { padding: [40, 40] as [number, number], maxZoom: 8 };
+
+function HeatLayer({ locations }: { locations: LocationData[] }) {
+  const map = useMap();
+  useEffect(() => {
+    const canvas = document.createElement("canvas");
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    canvas.className = "leaflet-zoom-hide";
+    canvas.style.pointerEvents = "none";
+    canvas.width = 256;
+    const gradient = ctx.createLinearGradient(0, 0, 256, 0);
+    colors.forEach((color, i) => gradient.addColorStop(i / (colors.length - 1), color));
+    ctx.fillStyle = gradient;
+    ctx.fillRect(0, 0, 256, 1);
+    const palette = ctx.getImageData(0, 0, 256, 1).data;
+    map.getPanes().overlayPane.appendChild(canvas);
+    const label = document.createElement("span");
+    const hint = tooltip({ direction: "top", offset: [0, -8] }).setContent(label);
+    let points: { x: number; y: number; sessions: number; location: LocationData }[] = [];
+
+    function showNearest(event: LeafletMouseEvent) {
+      let nearest: LocationData | undefined;
+      let distance = 22 ** 2;
+      for (const point of points) {
+        const d2 = (event.containerPoint.x - point.x) ** 2 + (event.containerPoint.y - point.y) ** 2;
+        if (d2 < distance) {
+          nearest = point.location;
+          distance = d2;
+        }
       }
+      if (!nearest) {
+        hint.remove();
+        return;
+      }
+      label.textContent = `${nearest.City} · ${formatInt(nearest.UserCount)} munkamenet`;
+      hint.setLatLng([nearest.Latitude, nearest.Longitude]).addTo(map);
     }
 
-    const HeatmapLayer = ({
-      points,
-    }: {
-      points: [number, number, number][];
-    }) => {
-      const map = useMap();
+    const hideHint = () => hint.remove();
 
-      useEffect(() => {
-        if (!points.length) return;
+    function draw() {
+      if (!ctx) return;
+      const { x: width, y: height } = map.getSize();
+      if (!width || !height) return;
+      DomUtil.setPosition(canvas, map.containerPointToLayerPoint([0, 0]));
+      canvas.width = width;
+      canvas.height = height;
+      points = locations.map(location => {
+        const { x, y } = map.latLngToContainerPoint([location.Latitude, location.Longitude]);
+        return { x, y, sessions: location.UserCount, location };
+      });
+      const { weights, peak } = sessionHeat(points, width, height, 36);
+      if (!peak) return;
+      const image = ctx.createImageData(width, height);
+      // Compress the colour scale only after nearby session counts have been added.
+      for (let i = 0; i < weights.length; i++) {
+        if (!weights[i]) continue;
+        const level = Math.sqrt(weights[i] / peak);
+        const offset = Math.round(level * 255) * 4;
+        image.data[i * 4] = palette[offset];
+        image.data[i * 4 + 1] = palette[offset + 1];
+        image.data[i * 4 + 2] = palette[offset + 2];
+        image.data[i * 4 + 3] = 225 * Math.min(1, level * 2.6);
+      }
+      ctx.putImageData(image, 0, 0);
+    }
 
-        const L = (window as Window & { L?: typeof Leaflet }).L;
-        if (!L || !L.heatLayer) {
-          console.error("L.heatLayer is not available");
-          return;
-        }
-
-        const layer = L.heatLayer(points, {
-          radius: 40,
-          blur: 25,
-          maxZoom: 17,
-          max: 1.0,
-          minOpacity: 0.5,
-          gradient: {
-            0.0: "blue",
-            0.3: "cyan",
-            0.5: "lime",
-            0.7: "yellow",
-            0.9: "orange",
-            1.0: "red",
-          },
-        }).addTo(map);
-
-        return () => {
-          map.removeLayer(layer);
-        };
-      }, [map, points]);
-
-      return null;
+    draw();
+    const fit = () => map.fitBounds(locations.map(row => [row.Latitude, row.Longitude]), {
+      ...fitOptions, animate: false,
+    });
+    const handlers = {
+      resize: fit, moveend: draw, mousemove: showNearest, click: showNearest,
+      mouseout: hideHint, movestart: hideHint,
     };
-
-    const ClientMap = ({ locations }: { locations: LocationData[] }) => {
-      const heatmapPoints = useMemo(() => {
-        if (!locations.length) return [];
-        const maxSessions = Math.max(...locations.map((l) => l.UserCount), 1);
-
-        return locations.map((l) => {
-          const normalizedIntensity =
-            Math.log(l.UserCount + 1) / Math.log(maxSessions + 1);
-          const boostedIntensity = Math.min(normalizedIntensity * 1.5, 1);
-
-          return [l.Latitude, l.Longitude, boostedIntensity] as [
-            number,
-            number,
-            number,
-          ];
-        });
-      }, [locations]);
-
-      return (
-        <MapContainer
-          center={[47.1625, 19.5033]}
-          zoom={7}
-          style={{ height: "clamp(300px, 50vh, 460px)", width: "100%", minHeight: 300 }}
-        >
-          <TileLayer
-            attribution="&copy; OpenStreetMap contributors"
-            url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
-          />
-          <HeatmapLayer points={heatmapPoints} />
-        </MapContainer>
-      );
+    map.on(handlers);
+    const observer = new ResizeObserver(() => map.invalidateSize());
+    observer.observe(map.getContainer());
+    return () => {
+      observer.disconnect();
+      map.off(handlers);
+      hint.remove();
+      canvas.remove();
     };
+  }, [map, locations]);
+  return null;
+}
 
-    return ClientMap;
-  },
-  {
-    ssr: false,
-    loading: () => (
-      <div
-        style={{
-          height: "clamp(300px, 50vh, 460px)",
-          width: "100%",
-          minHeight: 300,
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "center",
-        }}
-      >
-        <p>Térkép betöltése…</p>
-      </div>
-    ),
-  },
-);
+export default function MapComponent({ locations }: { locations: LocationData[] }) {
+  const bounds = useMemo(() => latLngBounds(locations.map(
+    ({ Latitude, Longitude }) => [Latitude, Longitude] as [number, number],
+  )), [locations]);
+  const total = locations.reduce((sum, loc) => sum + loc.UserCount, 0);
 
-const MapComponent = ({ locations }: { locations: LocationData[] }) => {
   return (
-    <div style={{ height: "clamp(300px, 50vh, 460px)", width: "100%", minHeight: 300, minWidth: 0 }}>
-      <MapContent locations={locations} />
-    </div>
+    <figure className={styles.figure}>
+      <MapContainer
+        bounds={bounds}
+        boundsOptions={fitOptions}
+        scrollWheelZoom={false}
+        zoomSnap={0.25}
+        className={styles.map}
+      >
+        <TileLayer
+          attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
+          url="https://tile.openstreetmap.org/{z}/{x}/{y}.png"
+        />
+        <HeatLayer locations={locations} />
+      </MapContainer>
+      <figcaption className={styles.legend}>
+        <span><strong>{formatInt(total)}</strong> helyhez kötött munkamenet</span>
+        <span title="A látható területen mért munkamenetsűrűség">
+          Kevesebb <i style={{ background: `linear-gradient(90deg, ${colors.join(",")})` }} /> Több
+        </span>
+      </figcaption>
+    </figure>
   );
-};
-
-export default MapComponent;
+}

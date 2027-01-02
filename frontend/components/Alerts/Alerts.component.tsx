@@ -1,9 +1,8 @@
 "use client";
-import { Alert, Empty } from "antd";
+import { Alert } from "antd";
 import { formatPercent } from "@/utils/format";
-import { LoadState, useList } from "../useApi";
 
-interface ArchetypeAlert {
+export interface ArchetypeAlert {
   level: "info" | "warning" | "critical" | string;
   message: string;
   metric: string;
@@ -12,7 +11,7 @@ interface ArchetypeAlert {
 }
 
 interface Props {
-  query: string;
+  alerts: ArchetypeAlert[];
 }
 
 const metricLabels: Record<string, string> = {
@@ -21,15 +20,7 @@ const metricLabels: Record<string, string> = {
   "Frusztrált archetípus aránya": "Elakadt munkamenetek aránya",
 };
 
-const Alerts = ({ query }: Props) => {
-  const result = useList<ArchetypeAlert>(`statistics/alerts?${query}`);
-  if (result.status !== "ready") return <LoadState status={result.status} />;
-  const alerts = result.data;
-
-  if (!alerts.length) {
-    return <Empty description="Nincs riasztás." />;
-  }
-
+const Alerts = ({ alerts }: Props) => {
   const getAlertType = (level: string): "error" | "warning" | "info" => {
     if (level === "critical") return "error";
     if (level === "warning") return "warning";

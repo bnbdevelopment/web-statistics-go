@@ -16,6 +16,7 @@ import dagre from "dagre";
 import { Alert, Empty, Select } from "antd";
 import { SwapOutlined } from "@ant-design/icons";
 import { formatInt } from "@/utils/format";
+import { useChartColors } from "../ChartParts";
 import { LoadState, useApi } from "../useApi";
 
 interface ApiNode {
@@ -38,9 +39,9 @@ const AnalyticsNode = ({ data }: NodeProps) => {
     <div
       style={{
         padding: "8px 12px",
-        background: "#ffffff",
-        border: `1px solid ${data.isStart ? "#0f4c81" : "#e2e0d8"}`,
-        borderRadius: 6,
+        background: "var(--bg-surface)",
+        border: `1px solid ${data.isStart ? "var(--brand-accent)" : "var(--border-subtle)"}`,
+        borderRadius: 10,
         minWidth: 160,
         fontSize: 12,
       }}
@@ -51,7 +52,7 @@ const AnalyticsNode = ({ data }: NodeProps) => {
         style={{ visibility: "hidden" }}
       />
 
-      <div style={{ fontWeight: 700, color: "#18202c", marginBottom: 4 }}>
+      <div className="mono" style={{ fontWeight: 700, color: "var(--text-primary)", marginBottom: 4 }}>
         {data.isStart ? `Kiinduló oldal · ${data.label}` : data.label}
       </div>
 
@@ -60,7 +61,7 @@ const AnalyticsNode = ({ data }: NodeProps) => {
           display: "flex",
           alignItems: "center",
           gap: 5,
-          color: "#4d5a6b",
+          color: "var(--text-secondary)",
         }}
       >
         <SwapOutlined aria-hidden="true" />
@@ -112,7 +113,7 @@ const getLayoutedElements = (nodes: Node[], edges: Edge[]) => {
   return { nodes, edges };
 };
 
-function buildGraph(data: ApiData) {
+function buildGraph(data: ApiData, edgeColor: string, labelBg: string) {
   if (!data?.nodes?.length || !data?.links?.length) return { nodes: [], edges: [] };
   const allValues = data.links.map((l) => l.value);
   const maxVal = Math.max(...allValues);
@@ -168,14 +169,14 @@ function buildGraph(data: ApiData) {
       type: "default",
       animated: false,
       label: link.value.toString(),
-      labelStyle: { fill: "#0f4c81", fontWeight: 700 },
-      labelBgStyle: { fill: "#ffffff", fillOpacity: 0.9 },
+      labelStyle: { fill: edgeColor, fontWeight: 700 },
+      labelBgStyle: { fill: labelBg, fillOpacity: 0.92 },
       style: {
-        stroke: "#0f4c81",
+        stroke: edgeColor,
         strokeWidth: width,
         opacity: 0.85,
       },
-      markerEnd: { type: MarkerType.ArrowClosed, color: "#0f4c81" },
+      markerEnd: { type: MarkerType.ArrowClosed, color: edgeColor },
     };
   });
 
@@ -185,7 +186,11 @@ function buildGraph(data: ApiData) {
 const nodeTypes = { analyticsNode: AnalyticsNode };
 
 function JourneyGraph({ data }: { data: ApiData }) {
-  const layout = useMemo(() => buildGraph(data), [data]);
+  const colors = useChartColors();
+  const layout = useMemo(
+    () => buildGraph(data, colors.primary, colors.surface),
+    [data, colors.primary, colors.surface],
+  );
   const [nodes, , onNodesChange] = useNodesState(layout.nodes);
   const [edges, , onEdgesChange] = useEdgesState(layout.edges);
   if (!nodes.length) return <Empty description="Nincs elég adat a fő útvonalak kirajzolásához." />;
@@ -220,9 +225,9 @@ const AverageJourney = ({ query }: { query: string }) => {
       style={{
         width: "100%",
         minHeight: 540,
-        background: "#f6f5f1",
-        borderRadius: 8,
-        border: "1px solid #e2e0d8",
+        background: "var(--bg-canvas)",
+        borderRadius: 12,
+        border: "1px solid var(--border-subtle)",
         display: "flex",
         flexDirection: "column",
       }}
@@ -233,9 +238,9 @@ const AverageJourney = ({ query }: { query: string }) => {
           display: "flex",
           gap: 16,
           flexWrap: "wrap",
-          backgroundColor: "#ffffff",
-          borderBottom: "1px solid #e2e0d8",
-          borderRadius: "8px 8px 0 0",
+          backgroundColor: "var(--bg-surface)",
+          borderBottom: "1px solid var(--border-subtle)",
+          borderRadius: "12px 12px 0 0",
           flexShrink: 0,
         }}
       >

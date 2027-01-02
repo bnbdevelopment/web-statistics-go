@@ -203,7 +203,9 @@ Visszaadja a forgalmi statisztikákat a megadott időintervallumban, `intervals`
     {
         "interval": 0,
         "uniqueSessions": 10,
-        "totalRequests": 25
+        "totalRequests": 25,
+        "activeUsers": 4,
+        "peakActiveAt": "2026-03-29T12:15:00Z"
     },
     ...
 ]
@@ -211,7 +213,7 @@ Visszaadja a forgalmi statisztikákat a megadott időintervallumban, `intervals`
 
 ### `POST /active`
 
-Visszaadja az utolsó öt percben aktív munkamenetek számát.
+Visszaadja az utolsó öt percben legalább egy kérést küldő munkamenetek számát. Az aktív csúcs számítása is ezt az ötperces ablakot használja. A [mérőkód bekötési útmutatója](docs/tracking-integration-manual.md) bemutatja, hogyan szüneteltethető a mért webhely időzített küldése tétlen vagy háttérben lévő böngészőfülnél.
 
 **Válasz:**
 
@@ -278,6 +280,10 @@ Visszaadja a munkamenetek földrajzi eloszlását.
     ]
 }
 ```
+
+### `GET /favicon`
+
+Biztonságosan, memóriában cache-elve lekéri a `web_metrics`-ben szereplő publikus webhely faviconját (`site` query paraméter). SSRF-védelem miatt elutasítja a privát IP-ket, a belső/localhost neveket és az ismeretlen domaineket. Hiányzó vagy elérhetetlen ikon esetén `404` választ ad.
 
 ### `GET /health`
 

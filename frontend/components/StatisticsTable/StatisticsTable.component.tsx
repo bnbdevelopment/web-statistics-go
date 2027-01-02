@@ -54,8 +54,8 @@ const StatisticsTable = ({ site, locations }: { site: string; locations: Locatio
         <Table
           columns={columns}
           dataSource={locations}
-          rowKey={(record) => record.City || "unknown"}
-          pagination={{ pageSize: 8 }}
+          rowKey={({ City, Latitude, Longitude }) => JSON.stringify([City, Latitude, Longitude])}
+          pagination={{ pageSize: 8, hideOnSinglePage: true, responsive: true, showSizeChanger: false }}
           size="small"
         />
       )}

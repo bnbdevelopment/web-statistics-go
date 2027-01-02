@@ -1,0 +1,171 @@
+.kpiGrid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 1px;
+  background: var(--border);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  overflow: hidden;
+  box-shadow: var(--shadow-surface);
+}
+
+.kpiCard {
+  width: 100%;
+  text-align: left;
+  border: 0;
+  min-width: 0;
+  background: var(--surface);
+  padding: 18px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  color: var(--text-primary);
+  font: inherit;
+  box-shadow: inset 0 1px 0 var(--specular);
+  transition: background-color 120ms ease;
+}
+
+.kpiCard:focus-visible {
+  outline-offset: -3px;
+}
+
+.kpiCard:hover {
+  background: var(--surface-hover);
+}
+
+.kpiCard:active {
+  background: var(--surface-active);
+}
+
+.kpiHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex: 1;
+}
+
+.kpiTitle {
+  font-size: 0.8125rem;
+  font-weight: 500;
+  color: var(--text-secondary);
+  line-height: 1.3;
+}
+
+.kpiChevron {
+  color: var(--text-secondary);
+  font-size: 0.875rem;
+  line-height: 1;
+  opacity: 0.5;
+  transition: opacity 120ms ease, transform 120ms ease;
+}
+
+.kpiCard:hover .kpiChevron,
+.kpiCard:focus-visible .kpiChevron {
+  opacity: 1;
+  transform: translateX(2px);
+}
+
+.kpiMain {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.kpiValue {
+  font-size: clamp(1.5rem, 2.2vw, 1.75rem);
+  font-weight: 700;
+  letter-spacing: -0.03em;
+  line-height: 1.1;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+.kpiValue small {
+  font-size: .875rem;
+  font-weight: 500;
+  letter-spacing: 0;
+  color: var(--text-secondary);
+}
+
+.kpiValueNegative {
+  color: var(--semantic-error);
+}
+
+.kpiValueBrand {
+  color: var(--brand-accent-text);
+}
+
+.kpiDelta {
+  font-size: 0.75rem;
+  line-height: 1.3;
+  color: var(--text-secondary);
+}
+
+.comparison {
+  color: var(--text-secondary);
+}
+
+.sparkline {
+  width: min(40%, 80px);
+  height: 26px;
+  min-width: 0;
+  overflow: visible;
+}
+
+.signalBar {
+  margin-top: 16px;
+  padding: 0 4px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+}
+
+.signalText {
+  font-size: 0.8125rem;
+  font-weight: 500;
+  color: var(--text-primary);
+}
+
+.signalActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.viewStack {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+@media (max-width: 1080px) {
+  .kpiGrid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 640px) {
+  .kpiCard {
+    padding: 14px;
+    gap: 6px;
+  }
+
+  .kpiTitle, .kpiDelta {
+    font-size: .75rem;
+  }
+
+  .kpiChevron, .comparison {
+    display: none;
+  }
+
+}
+
+@media (max-width: 359px) {
+  .kpiCard {
+    padding: 10px;
+  }
+}
